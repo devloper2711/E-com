@@ -101,6 +101,44 @@ class ApplyCouponView(APIView):
         })
 
 
+class AvailableCouponsView(APIView):
+    permission_classes = [permissions.AllowAny]
+
+    def get(self, request):
+        now = timezone.now()
+        coupons = Coupon.objects.filter(is_active=True).order_by('min_purchase', '-discount_value')
+        results = []
+        for c in coupons:
+            if c.start_date and now < c.start_date:
+                continue
+            if c.expiry_date and now > c.expiry_date:
+                continue
+            if c.usage_limit and c.used_count >= c.usage_limit:
+                continue
+            results.append({
+                'id': c.id,
+                'code': c.code,
+                'discount_type': c.discount_type,
+                'discount_value': float(c.discount_value),
+                'min_purchase': float(c.min_purchase),
+                'max_discount': float(c.max_discount),
+                'first_order_only': c.first_order_only,
+                'expiry_date': c.expiry_date,
+            })
+        return Response(results)
+
+
+class RemoveCouponView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request):
+        return Response({
+            'code': '',
+            'discount': 0.0,
+            'message': 'Coupon removed successfully.',
+        })
+
+
 class AdminCouponListCreateView(generics.ListCreateAPIView):
     permission_classes = [CanManageMarketing]
     queryset = Coupon.objects.prefetch_related('applicable_products', 'applicable_categories').all().order_by('-created_at')

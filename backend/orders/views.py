@@ -82,7 +82,8 @@ def generate_order_billing_documents(order, user=None):
         } for it in order.items.all()
     ]
 
-    taxable_val = Decimal(str(round(float(order.grand_total) / 1.18, 2)))
+    taxable_after_disc = max(Decimal('0.00'), order.subtotal - order.discount_amount)
+    taxable_val = Decimal(str(round(float(taxable_after_disc) / 1.18, 2)))
 
     inv_num = order.invoice_number or f"INV-{order.order_number}"
     BillingDocument.objects.get_or_create(
@@ -133,6 +134,151 @@ def generate_order_billing_documents(order, user=None):
             'notes': 'Warehouse Logistics Dispatch Packing Slip',
         }
     )
+
+
+class CheckoutSummaryView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request):
+        user = request.user
+        data = request.data
+        site_setting = WebsiteSetting.objects.first()
+
+        shipping_state = (data.get('state') or '').strip()
+        shipping_method = (data.get('shipping_method') or 'standard').strip().lower()
+        coupon_code = (data.get('coupon_code') or '').strip().upper()
+        items_payload = data.get('items')
+
+        checkout_items = []
+        if items_payload and isinstance(items_payload, list) and len(items_payload) > 0:
+            for item in items_payload:
+                p_id = item.get('product_id') or item.get('id')
+                v_id = item.get('variant_id')
+                try:
+                    qty = int(item.get('quantity', 1))
+                except (TypeError, ValueError):
+                    return Response({'error': 'Invalid quantity'}, status=status.HTTP_400_BAD_REQUEST)
+                if qty <= 0:
+                    return Response({'error': 'Quantity must be at least 1'}, status=status.HTTP_400_BAD_REQUEST)
+                checkout_items.append((p_id, v_id, qty))
+        else:
+            cart = Cart.objects.filter(user=user).first()
+            if not cart or not cart.items.exists():
+                return Response({'error': 'Cart is empty'}, status=status.HTTP_400_BAD_REQUEST)
+            for cart_item in cart.items.all():
+                checkout_items.append((cart_item.product_id, cart_item.variant_id, cart_item.quantity))
+
+        subtotal = Decimal('0.00')
+        original_subtotal = Decimal('0.00')
+        total_items = 0
+        stock_issues = []
+        products_for_coupon = []
+        promo_locked_coupon = False
+        locked_promo_name = ''
+
+        for p_id, v_id, qty in checkout_items:
+            try:
+                product = Product.objects.get(pk=p_id, is_active=True)
+            except Product.DoesNotExist:
+                stock_issues.append(f'Product ID {p_id} is no longer available.')
+                continue
+
+            variant = None
+            if v_id:
+                try:
+                    variant = ProductVariant.objects.get(pk=v_id, product=product, is_active=True)
+                except ProductVariant.DoesNotExist:
+                    stock_issues.append(f'Selected variant for {product.name} is unavailable.')
+                    continue
+
+            avail = variant.stock_quantity if variant else product.available_stock
+            if avail < qty:
+                stock_issues.append(f'Insufficient stock for {product.name}. Only {avail} left.')
+
+            pricing = Promotion.get_effective_pricing(product)
+            promo_info = pricing.get('active_promotion')
+            if promo_info and not promo_info.get('allow_coupon_stack', False):
+                promo_locked_coupon = True
+                locked_promo_name = promo_info['name']
+
+            mod = Decimal(str(variant.price_modifier)) if variant else Decimal('0.00')
+            unit_price = max(Decimal('0.00'), Decimal(str(pricing['effective_price'])) + mod)
+            orig_unit_price = max(Decimal('0.00'), Decimal(str(product.original_price)) + mod)
+            subtotal += unit_price * qty
+            original_subtotal += orig_unit_price * qty
+            total_items += qty
+            products_for_coupon.append(product)
+
+        discount_amount = Decimal('0.00')
+        coupon_valid = False
+        coupon_message = ''
+        coupon_error = ''
+
+        if coupon_code:
+            try:
+                coupon = Coupon.objects.get(code__iexact=coupon_code)
+                if promo_locked_coupon:
+                    coupon_error = f"Coupon '{coupon_code}' cannot be stacked with active sale '{locked_promo_name}'."
+                else:
+                    valid, reason = coupon.is_valid_now(user=user, cart_items=products_for_coupon)
+                    if not valid:
+                        coupon_error = reason
+                    elif subtotal < coupon.min_purchase:
+                        coupon_error = f'Minimum order of ₹{coupon.min_purchase} required for coupon {coupon.code}'
+                    else:
+                        calc_disc = coupon.calculate_discount(float(subtotal))
+                        discount_amount = Decimal(str(round(calc_disc, 2)))
+                        coupon_valid = True
+                        coupon_message = f'Coupon {coupon.code} applied! Saved ₹{discount_amount}'
+            except Coupon.DoesNotExist:
+                coupon_error = 'Invalid coupon code'
+
+        free_threshold = Decimal(str(site_setting.free_shipping_threshold)) if site_setting else Decimal('499.00')
+        standard_rate = Decimal(str(site_setting.standard_shipping_rate)) if site_setting else Decimal('49.00')
+        if shipping_method == 'express':
+            delivery_charge = Decimal('99.00')
+        else:
+            delivery_charge = Decimal('0.00') if subtotal >= free_threshold else standard_rate
+
+        store_state = (site_setting.store_state if site_setting else 'Karnataka').strip().lower()
+        cust_state = shipping_state.lower()
+        is_interstate = bool(cust_state) and (cust_state != store_state)
+
+        taxable_after_disc = max(Decimal('0.00'), subtotal - discount_amount)
+        gst_amount = round((taxable_after_disc * Decimal('0.18')) / Decimal('1.18'), 2)
+        if is_interstate:
+            igst_amount = gst_amount
+            cgst_amount = Decimal('0.00')
+            sgst_amount = Decimal('0.00')
+        else:
+            cgst_amount = round(gst_amount / Decimal('2.00'), 2)
+            sgst_amount = gst_amount - cgst_amount
+            igst_amount = Decimal('0.00')
+
+        grand_total = max(Decimal('0.00'), subtotal - discount_amount + delivery_charge)
+
+        return Response({
+            'stock_valid': len(stock_issues) == 0 and total_items > 0,
+            'stock_issues': stock_issues,
+            'total_items': total_items,
+            'original_subtotal': float(original_subtotal),
+            'subtotal': float(subtotal),
+            'discount_amount': float(discount_amount),
+            'coupon_code': coupon_code if coupon_valid else '',
+            'coupon_valid': coupon_valid,
+            'coupon_message': coupon_message,
+            'coupon_error': coupon_error,
+            'shipping_method': shipping_method,
+            'delivery_charge': float(delivery_charge),
+            'free_shipping_threshold': float(free_threshold),
+            'is_interstate': is_interstate,
+            'taxable_amount': round(float(taxable_after_disc) / 1.18, 2),
+            'gst_amount': float(gst_amount),
+            'cgst_amount': float(cgst_amount),
+            'sgst_amount': float(sgst_amount),
+            'igst_amount': float(igst_amount),
+            'grand_total': float(grand_total),
+        })
 
 
 class CheckoutView(APIView):
@@ -1017,7 +1163,7 @@ class OrderInvoiceView(APIView):
                 'subtotal': float(order.subtotal),
                 'discount_amount': float(order.discount_amount),
                 'delivery_charge': float(order.delivery_charge),
-                'taxable_amount': round(float(order.subtotal) / 1.18, 2),
+                'taxable_amount': round(float(max(Decimal('0.00'), order.subtotal - order.discount_amount)) / 1.18, 2),
                 'gst_amount': float(order.gst_amount),
                 'cgst_amount': float(order.cgst_amount),
                 'sgst_amount': float(order.sgst_amount),

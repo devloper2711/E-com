@@ -9,7 +9,8 @@ import {
   FileText,
   Printer,
   X,
-  Ban
+  Ban,
+  Eye
 } from 'lucide-react';
 import api, { resolveMediaUrl } from '../api/axios';
 
@@ -25,10 +26,13 @@ const MyOrdersPage = () => {
   const [submittingReturn, setSubmittingReturn] = useState(false);
 
   const [selectedInvoice, setSelectedInvoice] = useState(null);
+  const [selectedOrderDetail, setSelectedOrderDetail] = useState(null);
   const invoiceDialogRef = useRef(null);
   const returnDialogRef = useRef(null);
+  const detailDialogRef = useRef(null);
   const invoiceTitleId = useId();
   const returnTitleId = useId();
+  const detailTitleId = useId();
 
   useEffect(() => {
     fetchOrders();
@@ -83,6 +87,16 @@ const MyOrdersPage = () => {
       setTimeout(() => invoiceDialogRef.current?.showModal(), 20);
     } catch {
       alert('Failed to retrieve tax invoice for this order.');
+    }
+  };
+
+  const handleViewOrderDetail = async (orderNumber) => {
+    try {
+      const res = await api.get(`orders/detail/${orderNumber}/`);
+      setSelectedOrderDetail(res.data);
+      setTimeout(() => detailDialogRef.current?.showModal(), 20);
+    } catch {
+      alert('Failed to load order details.');
     }
   };
 
@@ -251,6 +265,14 @@ const MyOrdersPage = () => {
                   <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
+                      onClick={() => handleViewOrderDetail(ord.order_number)}
+                      className="px-3 py-1.5 bg-[#0B0B0C] hover:bg-slate-800 text-white font-bold rounded-lg text-xs flex items-center gap-1.5 shadow-sm transition"
+                    >
+                      <Eye className="w-3.5 h-3.5 text-[#FFBE00]" />
+                      <span>Order Details</span>
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => handleViewInvoice(ord.order_number)}
                       className="px-3 py-1.5 bg-white hover:bg-slate-100 border border-slate-300 text-slate-800 font-bold rounded-lg text-xs flex items-center gap-1.5 shadow-sm transition"
                     >
@@ -403,6 +425,80 @@ const MyOrdersPage = () => {
               </button>
             </div>
           </form>
+        )}
+      </dialog>
+
+      {/* Order Details Modal */}
+      <dialog ref={detailDialogRef} aria-labelledby={detailTitleId} closedby="any" className="rounded-3xl max-w-2xl w-full p-0 bg-white border border-slate-200 shadow-2xl">
+        {selectedOrderDetail && (
+          <div className="p-6 space-y-5 text-xs">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-200">
+              <div>
+                <h1 id={detailTitleId} className="text-base font-black text-slate-900">
+                  Order {selectedOrderDetail.order_number}
+                </h1>
+                <p className="text-[11px] text-slate-500">
+                  Placed on {new Date(selectedOrderDetail.created_at).toLocaleString()} • Invoice: {selectedOrderDetail.invoice_number}
+                </p>
+              </div>
+              <button type="button" onClick={() => detailDialogRef.current?.close()} aria-label="Close order details" className="p-1.5 bg-slate-100 rounded-lg">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 bg-slate-50 p-4 rounded-2xl">
+              <div className="space-y-1">
+                <p className="font-bold text-slate-900">Shipping Address</p>
+                <p>{selectedOrderDetail.shipping_full_name} ({selectedOrderDetail.shipping_phone})</p>
+                <p className="text-slate-600">{selectedOrderDetail.shipping_street_address}, {selectedOrderDetail.shipping_city}, {selectedOrderDetail.shipping_state} - {selectedOrderDetail.shipping_postal_code}</p>
+              </div>
+              <div className="space-y-1">
+                <p className="font-bold text-slate-900">Billing Address</p>
+                <p>{selectedOrderDetail.billing_full_name || selectedOrderDetail.shipping_full_name}</p>
+                <p className="text-slate-600">
+                  {selectedOrderDetail.billing_street_address || selectedOrderDetail.shipping_street_address}, {selectedOrderDetail.billing_city || selectedOrderDetail.shipping_city}, {selectedOrderDetail.billing_state || selectedOrderDetail.shipping_state} - {selectedOrderDetail.billing_postal_code || selectedOrderDetail.shipping_postal_code}
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <p className="font-bold text-slate-800">Items ({selectedOrderDetail.items?.length || 0})</p>
+              {selectedOrderDetail.items?.map((it) => (
+                <div key={it.id} className="flex items-center gap-3 p-2.5 border border-slate-100 rounded-xl">
+                  <img src={resolveMediaUrl(it.product_image)} alt="" className="w-12 h-12 object-contain bg-slate-50 rounded-lg" />
+                  <div className="flex-1 min-w-0">
+                    <p className="font-bold text-slate-900 truncate">{it.product_name} {it.variant_name ? `(${it.variant_name})` : ''}</p>
+                    <p className="text-[11px] text-slate-500">SKU: {it.product_sku || 'N/A'} • Qty: {it.quantity} × ₹{Number(it.unit_price).toLocaleString('en-IN')}</p>
+                  </div>
+                  <span className="font-black">₹{Number(it.item_total).toLocaleString('en-IN')}</span>
+                </div>
+              ))}
+            </div>
+
+            <div className="bg-slate-50 p-4 rounded-2xl space-y-1.5">
+              <div className="flex justify-between"><span>Subtotal</span><span>₹{Number(selectedOrderDetail.subtotal).toLocaleString('en-IN')}</span></div>
+              {Number(selectedOrderDetail.discount_amount) > 0 && (
+                <div className="flex justify-between text-emerald-700"><span>Coupon Discount ({selectedOrderDetail.coupon_code})</span><span>-₹{Number(selectedOrderDetail.discount_amount).toLocaleString('en-IN')}</span></div>
+              )}
+              <div className="flex justify-between"><span>Shipping ({selectedOrderDetail.shipping_method})</span><span>{Number(selectedOrderDetail.delivery_charge) === 0 ? 'FREE' : `₹${selectedOrderDetail.delivery_charge}`}</span></div>
+              <div className="flex justify-between text-slate-500"><span>GST Included</span><span>₹{selectedOrderDetail.gst_amount}</span></div>
+              <div className="flex justify-between font-black text-sm pt-2 border-t border-slate-200"><span>Grand Total</span><span>₹{Number(selectedOrderDetail.grand_total).toLocaleString('en-IN')}</span></div>
+            </div>
+
+            {selectedOrderDetail.status_history?.length > 0 && (
+              <div className="space-y-2">
+                <p className="font-bold text-slate-800">Order Timeline</p>
+                <div className="space-y-1.5 bg-slate-50 p-3 rounded-xl max-h-40 overflow-y-auto">
+                  {selectedOrderDetail.status_history.map((h) => (
+                    <div key={h.id} className="flex justify-between text-[11px]">
+                      <span><strong className="capitalize">{h.to_status.replace(/_/g, ' ')}</strong> — {h.notes}</span>
+                      <span className="text-slate-400">{new Date(h.created_at).toLocaleString()}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
         )}
       </dialog>
     </div>

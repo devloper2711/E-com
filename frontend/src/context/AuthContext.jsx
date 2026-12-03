@@ -46,6 +46,12 @@ export const AuthProvider = ({ children }) => {
       setLoading(false);
     };
     verifyUser();
+    const handleForcedLogout = () => {
+      setToken(null);
+      setUser(null);
+    };
+    window.addEventListener('auth:logout', handleForcedLogout);
+    return () => window.removeEventListener('auth:logout', handleForcedLogout);
   }, []);
 
   const login = async (username, password) => {

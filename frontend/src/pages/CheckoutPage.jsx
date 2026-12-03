@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate, useLocation, Link } from 'react-router-dom';
 import {
   CreditCard,
@@ -10,7 +10,8 @@ import {
   MapPin,
   PackageCheck,
   Info,
-  CheckCircle2
+  CheckCircle2,
+  X
 } from 'lucide-react';
 import { useCart } from '../context/CartContext';
 import { useAuth } from '../context/AuthContext';
@@ -25,8 +26,9 @@ const CheckoutPage = () => {
   const passedCoupon = location.state?.couponCode || '';
   const passedCouponDiscount = Number(location.state?.couponDiscount || 0);
 
-  const [step, setStep] = useState(1); // 1: Customer & Address, 2: Shipping & Summary, 3: Payment & Confirmation
+  const [step, setStep] = useState(1);
   const [savedAddresses, setSavedAddresses] = useState([]);
+  const [availableCoupons, setAvailableCoupons] = useState([]);
   const [gatewayStatus, setGatewayStatus] = useState({
     online_payments_active: false,
     cod_enabled: true,
@@ -41,8 +43,17 @@ const CheckoutPage = () => {
   const [city, setCity] = useState('');
   const [stateName, setStateName] = useState('Karnataka');
   const [postalCode, setPostalCode] = useState('');
-  const [shippingMethod, setShippingMethod] = useState('standard'); // 'standard' or 'express'
-  const [paymentMethod, setPaymentMethod] = useState('cod'); // 'cod', 'credit_card', 'debit_card', 'upi', 'netbanking'
+
+  // Billing Address State
+  const [sameAsShipping, setSameAsShipping] = useState(true);
+  const [billingFullName, setBillingFullName] = useState('');
+  const [billingStreetAddress, setBillingStreetAddress] = useState('');
+  const [billingCity, setBillingCity] = useState('');
+  const [billingState, setBillingState] = useState('Karnataka');
+  const [billingPostalCode, setBillingPostalCode] = useState('');
+
+  const [shippingMethod, setShippingMethod] = useState('standard');
+  const [paymentMethod, setPaymentMethod] = useState('cod');
   const [couponCode, setCouponCode] = useState(passedCoupon);
   const [couponDiscount, setCouponDiscount] = useState(passedCouponDiscount);
   const [couponInput, setCouponInput] = useState(passedCoupon);
@@ -50,6 +61,8 @@ const CheckoutPage = () => {
   const [couponErr, setCouponErr] = useState('');
   const [applyingCoupon, setApplyingCoupon] = useState(false);
 
+  // Server-validated Checkout Summary
+  const [summary, setSummary] = useState(null);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
@@ -66,6 +79,10 @@ const CheckoutPage = () => {
           setPaymentMethod('upi');
         }
       })
+      .catch(() => {});
+
+    api.get('coupons/available/')
+      .then((res) => setAvailableCoupons(res.data || []))
       .catch(() => {});
 
     api.get('accounts/addresses/')
@@ -89,8 +106,52 @@ const CheckoutPage = () => {
       .catch(() => {});
   }, [isAuthenticated, user, navigate]);
 
-  const effectiveShippingFee = shippingMethod === 'express' ? 99 : Number(deliveryCharge || 0);
-  const estimatedPayable = Math.max(0, Number(subtotal) - couponDiscount + effectiveShippingFee);
+  const refreshServerSummary = useCallback(async () => {
+    if (!isAuthenticated || items.length === 0) {
+      setSummary(null);
+      return;
+    }
+    try {
+      const res = await api.post('orders/checkout/summary/', {
+        state: stateName,
+        shipping_method: shippingMethod,
+        coupon_code: couponCode,
+      });
+      setSummary(res.data);
+      if (couponCode) {
+        if (res.data.coupon_valid) {
+          setCouponDiscount(Number(res.data.discount_amount || 0));
+          setCouponMsg(res.data.coupon_message || '');
+          setCouponErr('');
+        } else if (res.data.coupon_error) {
+          setCouponErr(res.data.coupon_error);
+          setCouponDiscount(0);
+          setCouponMsg('');
+        }
+      }
+    } catch {
+      // keep fallback display
+    }
+  }, [isAuthenticated, items.length, stateName, shippingMethod, couponCode]);
+
+  useEffect(() => {
+    refreshServerSummary();
+  }, [refreshServerSummary]);
+
+  const effectiveSubtotal = summary ? Number(summary.subtotal) : Number(subtotal);
+  const effectiveDiscount = summary ? Number(summary.discount_amount) : couponDiscount;
+  const effectiveShippingFee = summary
+    ? Number(summary.delivery_charge)
+    : shippingMethod === 'express'
+    ? 99
+    : Number(deliveryCharge || 0);
+  const effectiveGst = summary
+    ? Number(summary.gst_amount)
+    : Number(((Math.max(0, subtotal - couponDiscount) * 0.18) / 1.18).toFixed(2));
+  const estimatedPayable = summary
+    ? Number(summary.grand_total)
+    : Math.max(0, Number(subtotal) - couponDiscount + effectiveShippingFee);
+  const stockIssues = summary?.stock_issues || [];
 
   const selectSavedAddress = (addr) => {
     setFullName(addr.full_name);
@@ -101,14 +162,15 @@ const CheckoutPage = () => {
     setPostalCode(addr.postal_code);
   };
 
-  const handleApplyCoupon = async () => {
-    const code = couponInput.trim().toUpperCase();
+  const applyCouponByCode = async (rawCode) => {
+    const code = (rawCode || '').trim().toUpperCase();
     if (!code) return;
     setApplyingCoupon(true);
     setCouponMsg('');
     setCouponErr('');
     try {
       const res = await api.post('coupons/apply/', { code, subtotal });
+      setCouponInput(res.data.code || code);
       setCouponCode(res.data.code || code);
       setCouponDiscount(Number(res.data.discount || 0));
       setCouponMsg(res.data.message || `Coupon ${code} applied!`);
@@ -121,11 +183,37 @@ const CheckoutPage = () => {
     }
   };
 
+  const handleApplyCoupon = async () => {
+    await applyCouponByCode(couponInput);
+  };
+
+  const handleRemoveCoupon = async () => {
+    try {
+      await api.post('coupons/remove/');
+    } catch {
+      // ignore
+    }
+    setCouponCode('');
+    setCouponInput('');
+    setCouponDiscount(0);
+    setCouponMsg('');
+    setCouponErr('');
+  };
+
   const handlePlaceOrder = async (e) => {
     e.preventDefault();
     if (!streetAddress || !city || !postalCode || !fullName || !phone) {
       setErrorMsg('Please complete customer contact and shipping address details.');
       setStep(1);
+      return;
+    }
+    if (!sameAsShipping && (!billingFullName || !billingStreetAddress || !billingCity || !billingState || !billingPostalCode)) {
+      setErrorMsg('Please complete all billing address fields or check "Same as shipping address".');
+      setStep(1);
+      return;
+    }
+    if (stockIssues.length > 0) {
+      setErrorMsg(stockIssues[0]);
       return;
     }
 
@@ -139,6 +227,11 @@ const CheckoutPage = () => {
         city,
         state: stateName,
         postal_code: postalCode,
+        billing_full_name: sameAsShipping ? fullName : billingFullName,
+        billing_street_address: sameAsShipping ? streetAddress : billingStreetAddress,
+        billing_city: sameAsShipping ? city : billingCity,
+        billing_state: sameAsShipping ? stateName : billingState,
+        billing_postal_code: sameAsShipping ? postalCode : billingPostalCode,
         shipping_method: shippingMethod,
         payment_method: paymentMethod,
         coupon_code: couponCode,
@@ -196,6 +289,17 @@ const CheckoutPage = () => {
         </div>
       )}
 
+      {stockIssues.length > 0 && (
+        <div role="alert" className="p-4 bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold rounded-2xl space-y-1">
+          {stockIssues.map((issue, i) => (
+            <p key={i} className="flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 text-rose-600 flex-shrink-0" />
+              <span>{issue}</span>
+            </p>
+          ))}
+        </div>
+      )}
+
       {items.length === 0 ? (
         <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center space-y-3">
           <p className="text-sm font-bold text-slate-700">Your cart is empty.</p>
@@ -206,7 +310,7 @@ const CheckoutPage = () => {
       ) : (
         <form onSubmit={handlePlaceOrder} className="grid grid-cols-1 lg:grid-cols-12 gap-8">
           <div className="lg:col-span-7 space-y-6">
-            {/* Step 1 & 2: Customer Information & Delivery Address */}
+            {/* Step 1 & 2: Customer Information & Delivery / Billing Address */}
             <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-4">
               <div className="flex items-center justify-between">
                 <h2 className="text-sm font-black text-slate-900 uppercase tracking-wider flex items-center gap-2">
@@ -276,6 +380,65 @@ const CheckoutPage = () => {
                   <label htmlFor="chk-pin" className="block text-xs font-semibold text-slate-700 mb-1">PIN Code</label>
                   <input id="chk-pin" type="text" autoComplete="postal-code" inputMode="numeric" required value={postalCode} onChange={(e) => setPostalCode(e.target.value)} className="w-full text-xs p-2.5 border border-slate-300 rounded-xl" />
                 </div>
+              </div>
+
+              <div className="pt-3 border-t border-slate-100 space-y-3">
+                <label className="flex items-center gap-2 text-xs font-bold text-slate-800 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={sameAsShipping}
+                    onChange={(e) => setSameAsShipping(e.target.checked)}
+                  />
+                  <span>Billing address same as shipping address</span>
+                </label>
+
+                {!sameAsShipping && (
+                  <div className="p-4 bg-slate-50 rounded-xl border border-slate-200 space-y-3">
+                    <p className="text-xs font-bold text-slate-800">Billing Address Details</p>
+                    <input
+                      type="text"
+                      required
+                      placeholder="Billing Full Name / Company Name"
+                      value={billingFullName}
+                      onChange={(e) => setBillingFullName(e.target.value)}
+                      className="w-full text-xs p-2.5 border border-slate-300 rounded-xl bg-white"
+                    />
+                    <textarea
+                      rows="2"
+                      required
+                      placeholder="Billing Street Address"
+                      value={billingStreetAddress}
+                      onChange={(e) => setBillingStreetAddress(e.target.value)}
+                      className="w-full text-xs p-2.5 border border-slate-300 rounded-xl bg-white"
+                    />
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      <input
+                        type="text"
+                        required
+                        placeholder="Billing City"
+                        value={billingCity}
+                        onChange={(e) => setBillingCity(e.target.value)}
+                        className="text-xs p-2.5 border border-slate-300 rounded-xl bg-white"
+                      />
+                      <input
+                        type="text"
+                        required
+                        placeholder="Billing State"
+                        value={billingState}
+                        onChange={(e) => setBillingState(e.target.value)}
+                        className="text-xs p-2.5 border border-slate-300 rounded-xl bg-white"
+                      />
+                      <input
+                        type="text"
+                        required
+                        placeholder="Billing PIN Code"
+                        value={billingPostalCode}
+                        onChange={(e) => setBillingPostalCode(e.target.value)}
+                        className="text-xs p-2.5 border border-slate-300 rounded-xl bg-white"
+                      />
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
 
@@ -376,7 +539,7 @@ const CheckoutPage = () => {
             </div>
           </div>
 
-          {/* Right Column: Order Summary & Final Confirmation (Steps 3 & 6) */}
+          {/* Right Column: Server-Validated Order Summary & Final Confirmation */}
           <div className="lg:col-span-5 space-y-6">
             <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-4 sticky top-28">
               <h3 className="text-sm font-black text-slate-900 pb-3 border-b border-slate-100 flex items-center gap-2">
@@ -404,7 +567,7 @@ const CheckoutPage = () => {
               </div>
 
               <div className="pt-3 border-t border-slate-100 space-y-2 text-xs text-slate-600">
-                <div className="pb-2">
+                <div className="pb-2 space-y-2">
                   <div className="flex gap-2">
                     <input
                       type="text"
@@ -421,18 +584,44 @@ const CheckoutPage = () => {
                     >
                       {applyingCoupon ? '...' : 'Apply'}
                     </button>
+                    {couponCode && (
+                      <button
+                        type="button"
+                        onClick={handleRemoveCoupon}
+                        className="px-2.5 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 rounded-xl text-xs font-bold"
+                        aria-label="Remove coupon"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
                   </div>
-                  {couponMsg && <p className="text-[11px] font-semibold text-emerald-700 mt-1">{couponMsg}</p>}
-                  {couponErr && <p className="text-[11px] font-semibold text-rose-600 mt-1">{couponErr}</p>}
+                  {couponMsg && <p className="text-[11px] font-semibold text-emerald-700">{couponMsg}</p>}
+                  {couponErr && <p className="text-[11px] font-semibold text-rose-600">{couponErr}</p>}
+
+                  {availableCoupons.length > 0 && !couponCode && (
+                    <div className="flex flex-wrap gap-1.5 pt-1">
+                      {availableCoupons.slice(0, 4).map((c) => (
+                        <button
+                          key={c.id}
+                          type="button"
+                          onClick={() => applyCouponByCode(c.code)}
+                          className="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-slate-100 hover:bg-[#FFFBEB] border border-slate-200 hover:border-[#FFBE00] text-slate-700"
+                        >
+                          {c.code}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
+
                 <div className="flex justify-between">
                   <span>Items Subtotal</span>
-                  <span>₹{Number(subtotal).toLocaleString('en-IN')}</span>
+                  <span>₹{effectiveSubtotal.toLocaleString('en-IN')}</span>
                 </div>
-                {couponDiscount > 0 && (
+                {effectiveDiscount > 0 && (
                   <div className="flex justify-between text-emerald-600 font-bold">
                     <span>Coupon ({couponCode})</span>
-                    <span>-₹{couponDiscount.toLocaleString('en-IN')}</span>
+                    <span>-₹{effectiveDiscount.toLocaleString('en-IN')}</span>
                   </div>
                 )}
                 <div className="flex justify-between">
@@ -440,8 +629,10 @@ const CheckoutPage = () => {
                   <span>{effectiveShippingFee === 0 ? <span className="text-emerald-600 font-bold uppercase">FREE</span> : `₹${effectiveShippingFee}`}</span>
                 </div>
                 <div className="flex justify-between text-[11px] text-slate-500">
-                  <span>GST Included (18%)</span>
-                  <span>₹{((Math.max(0, subtotal - couponDiscount) * 0.18) / 1.18).toFixed(2)}</span>
+                  <span>
+                    GST Included ({summary?.is_interstate ? `IGST ₹${summary.igst_amount}` : summary ? `CGST ₹${summary.cgst_amount} + SGST ₹${summary.sgst_amount}` : '18%'})
+                  </span>
+                  <span>₹{effectiveGst.toFixed(2)}</span>
                 </div>
                 <div className="pt-2 border-t border-slate-200 flex justify-between items-baseline">
                   <span className="text-sm font-black text-slate-900">Final Payable Amount</span>
@@ -457,7 +648,7 @@ const CheckoutPage = () => {
 
               <button
                 type="submit"
-                disabled={loading}
+                disabled={loading || stockIssues.length > 0}
                 className="w-full py-3.5 bg-[#FFBE00] hover:bg-[#E5A800] text-[#0B0B0C] rounded-xl text-xs font-black uppercase tracking-wider shadow-lg shadow-[#FFBE00]/25 transition flex items-center justify-center space-x-2 disabled:opacity-60"
               >
                 <CheckCircle2 className="w-4 h-4" />

@@ -3,5 +3,5 @@ from .views import BrandListCreateView, BrandDetailView
 
 urlpatterns = [
     path('', BrandListCreateView.as_view(), name='brand_list_create'),
-    path('<int:id>/', BrandDetailView.as_view(), name='brand_detail'),
+    path('<str:identifier>/', BrandDetailView.as_view(), name='brand_detail'),
 ]

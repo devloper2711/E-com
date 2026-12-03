@@ -12,15 +12,40 @@ _HAS_WHITENOISE = importlib.util.find_spec('whitenoise') is not None
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
+
+def _load_dotenv(env_path: Path):
+    """Load key=value pairs from .env into os.environ without overriding existing env vars."""
+    if not env_path.is_file():
+        return
+    for raw_line in env_path.read_text(encoding='utf-8').splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith('#') or '=' not in line:
+            continue
+        key, value = line.split('=', 1)
+        key = key.strip()
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in ('"', "'"):
+            value = value[1:-1]
+        if key:
+            os.environ.setdefault(key, value)
+
+
+_load_dotenv(BASE_DIR / '.env')
+
 SECRET_KEY = os.environ.get('DJANGO_SECRET_KEY', 'techbazaar-enterprise-ecom-secret-key-prod-ready-hash')
 
-DEBUG = os.environ.get('DJANGO_DEBUG', 'True').lower() in ('true', '1', 'yes')
+_IS_VERCEL = bool(os.environ.get('VERCEL') or os.environ.get('VERCEL_ENV'))
+DEBUG = os.environ.get('DJANGO_DEBUG', 'False' if _IS_VERCEL else 'True').lower() in ('true', '1', 'yes')
 
 ALLOWED_HOSTS = [h.strip() for h in os.environ.get('DJANGO_ALLOWED_HOSTS', '*').split(',') if h.strip()]
-for _host_env in ('RENDER_EXTERNAL_HOSTNAME', 'RAILWAY_PUBLIC_DOMAIN'):
+for _host_env in ('RENDER_EXTERNAL_HOSTNAME', 'RAILWAY_PUBLIC_DOMAIN', 'VERCEL_URL', 'VERCEL_PROJECT_PRODUCTION_URL'):
     _host_val = os.environ.get(_host_env, '').strip()
     if _host_val and _host_val not in ALLOWED_HOSTS:
         ALLOWED_HOSTS.append(_host_val)
+if _IS_VERCEL and '.vercel.app' not in ALLOWED_HOSTS:
+    ALLOWED_HOSTS.append('.vercel.app')
+if DEBUG and 'testserver' not in ALLOWED_HOSTS and '*' not in ALLOWED_HOSTS:
+    ALLOWED_HOSTS.append('testserver')
 
 INSTALLED_APPS = [
     'django.contrib.admin',
@@ -83,7 +108,11 @@ TEMPLATES = [
 WSGI_APPLICATION = 'config.wsgi.application'
 
 def _build_database_config():
-    database_url = os.environ.get('DATABASE_URL', '').strip()
+    database_url = (
+        os.environ.get('DATABASE_URL', '').strip()
+        or os.environ.get('POSTGRES_URL', '').strip()
+    )
+    conn_max_age = 0 if _IS_VERCEL else 600
     if database_url:
         parsed = urlparse(database_url)
         query_params = parse_qs(parsed.query)
@@ -94,7 +123,7 @@ def _build_database_config():
             'PASSWORD': unquote(parsed.password or ''),
             'HOST': parsed.hostname or 'localhost',
             'PORT': str(parsed.port or 5432),
-            'CONN_MAX_AGE': 600,
+            'CONN_MAX_AGE': conn_max_age,
         }
         sslmode = query_params.get('sslmode', [os.environ.get('DB_SSLMODE', '').strip()])[0]
         if sslmode:
@@ -108,7 +137,7 @@ def _build_database_config():
         'PASSWORD': os.environ.get('DB_PASSWORD', 'postgres'),
         'HOST': os.environ.get('DB_HOST', 'localhost'),
         'PORT': os.environ.get('DB_PORT', '5432'),
-        'CONN_MAX_AGE': 600,
+        'CONN_MAX_AGE': conn_max_age,
     }
     db_sslmode = os.environ.get('DB_SSLMODE', '').strip()
     if db_sslmode:
@@ -163,7 +192,7 @@ CORS_ALLOW_CREDENTIALS = True
 CSRF_TRUSTED_ORIGINS = [
     o.strip() for o in os.environ.get('CSRF_TRUSTED_ORIGINS', '').split(',') if o.strip()
 ]
-for _host_env in ('RENDER_EXTERNAL_HOSTNAME', 'RAILWAY_PUBLIC_DOMAIN'):
+for _host_env in ('RENDER_EXTERNAL_HOSTNAME', 'RAILWAY_PUBLIC_DOMAIN', 'VERCEL_URL', 'VERCEL_PROJECT_PRODUCTION_URL'):
     _host_val = os.environ.get(_host_env, '').strip()
     if _host_val:
         _origin = f'https://{_host_val}'
@@ -187,6 +216,7 @@ REST_FRAMEWORK = {
     'DEFAULT_THROTTLE_CLASSES': (
         'rest_framework.throttling.AnonRateThrottle',
         'rest_framework.throttling.UserRateThrottle',
+        'rest_framework.throttling.ScopedRateThrottle',
     ),
     'DEFAULT_THROTTLE_RATES': {
         'anon': os.environ.get('THROTTLE_ANON', '200/minute'),

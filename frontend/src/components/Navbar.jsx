@@ -198,6 +198,7 @@ const Navbar = () => {
                   name="q"
                   value={searchQuery}
                   onFocus={() => { if (hasAnySuggestion) setShowSuggestions(true); }}
+                  onKeyDown={(e) => { if (e.key === 'Escape') setShowSuggestions(false); }}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="Search Sony, boAt, Noise, JBL, ANC earbuds, speakers..."
                   autoComplete="off"

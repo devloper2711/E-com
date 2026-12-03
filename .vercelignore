@@ -1,0 +1,12 @@
+backend/venv/
+backend/.venv/
+backend/staticfiles/
+backend/media/
+backend/*.sqlite3*
+backend/*.dump
+backend/*.json
+backend/*.bak
+frontend/node_modules/
+frontend/dist/
+.git/
+.vscode/

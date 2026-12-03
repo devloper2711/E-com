@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
-import { User, MapPin, Plus, Trash2, Check, ShieldCheck, Lock, Clock, Heart, ShoppingBag, Package, AlertTriangle } from 'lucide-react';
+import { User, MapPin, Plus, Trash2, Edit2, Check, ShieldCheck, Lock, Clock, Heart, ShoppingBag, Package, AlertTriangle } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import api, { resolveMediaUrl } from '../api/axios';
 import ProductCard from '../components/ProductCard';
@@ -24,6 +24,9 @@ const ProfilePage = () => {
   // Addresses
   const [addresses, setAddresses] = useState([]);
   const [showAddAddr, setShowAddAddr] = useState(false);
+  const [editingAddrId, setEditingAddrId] = useState(null);
+  const [addrMsg, setAddrMsg] = useState('');
+  const [addrErr, setAddrErr] = useState('');
   const [newAddr, setNewAddr] = useState({
     full_name: '',
     phone: '',
@@ -84,11 +87,20 @@ const ProfilePage = () => {
     }
   };
 
-  const handleAddAddress = async (e) => {
+  const handleSaveAddress = async (e) => {
     e.preventDefault();
+    setAddrMsg('');
+    setAddrErr('');
     try {
-      await api.post('accounts/addresses/', newAddr);
+      if (editingAddrId) {
+        await api.put(`accounts/addresses/${editingAddrId}/`, newAddr);
+        setAddrMsg('Address updated successfully.');
+      } else {
+        await api.post('accounts/addresses/', newAddr);
+        setAddrMsg('Address added successfully.');
+      }
       setShowAddAddr(false);
+      setEditingAddrId(null);
       setNewAddr({
         full_name: '',
         phone: '',
@@ -99,18 +111,49 @@ const ProfilePage = () => {
         is_default: true,
       });
       fetchAddresses();
+    } catch (err) {
+      setAddrErr(err.response?.data?.error || 'Failed to save address.');
+    }
+  };
+
+  const handleEditAddress = (addr) => {
+    setEditingAddrId(addr.id);
+    setNewAddr({
+      full_name: addr.full_name,
+      phone: addr.phone,
+      street_address: addr.street_address,
+      city: addr.city,
+      state: addr.state,
+      postal_code: addr.postal_code,
+      is_default: !!addr.is_default,
+    });
+    setShowAddAddr(true);
+    setAddrMsg('');
+    setAddrErr('');
+  };
+
+  const handleSetDefaultAddress = async (id) => {
+    setAddrMsg('');
+    setAddrErr('');
+    try {
+      await api.put(`accounts/addresses/${id}/`, { is_default: true });
+      setAddrMsg('Default delivery address updated.');
+      fetchAddresses();
     } catch {
-      alert('Failed to add address');
+      setAddrErr('Failed to update default address.');
     }
   };
 
   const handleDeleteAddress = async (id) => {
     if (!window.confirm('Delete this saved address?')) return;
+    setAddrMsg('');
+    setAddrErr('');
     try {
       await api.delete(`accounts/addresses/${id}/`);
+      setAddrMsg('Address deleted.');
       fetchAddresses();
     } catch {
-      alert('Failed to delete address');
+      setAddrErr('Failed to delete address.');
     }
   };
 
@@ -260,14 +303,25 @@ const ProfilePage = () => {
               <p className="text-xs text-slate-500">Stored securely in PostgreSQL for 1-click checkout</p>
             </div>
           </div>
-          <button type="button" onClick={() => setShowAddAddr(!showAddAddr)} className="text-xs font-bold text-[#B48200] hover:text-amber-800 flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => {
+              setEditingAddrId(null);
+              setNewAddr({ full_name: '', phone: '', street_address: '', city: '', state: '', postal_code: '', is_default: true });
+              setShowAddAddr(!showAddAddr);
+            }}
+            className="text-xs font-bold text-[#B48200] hover:text-amber-800 flex items-center gap-1"
+          >
             <Plus className="w-3.5 h-3.5" /> Add New Address
           </button>
         </div>
 
+        {addrMsg && <div role="status" className="p-2.5 bg-emerald-100 text-emerald-800 text-xs font-bold rounded-xl">{addrMsg}</div>}
+        {addrErr && <div role="alert" className="p-2.5 bg-rose-50 text-rose-800 border border-rose-200 text-xs font-bold rounded-xl">{addrErr}</div>}
+
         {showAddAddr && (
-          <form onSubmit={handleAddAddress} className="p-4 bg-slate-50 rounded-xl border border-slate-200 space-y-3">
-            <p className="text-xs font-bold text-slate-800">Add New Shipping Address</p>
+          <form onSubmit={handleSaveAddress} className="p-4 bg-slate-50 rounded-xl border border-slate-200 space-y-3">
+            <p className="text-xs font-bold text-slate-800">{editingAddrId ? 'Edit Shipping Address' : 'Add New Shipping Address'}</p>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <input type="text" placeholder="Full Name" autoComplete="name" required value={newAddr.full_name} onChange={(e) => setNewAddr({ ...newAddr, full_name: e.target.value })} className="text-xs p-2 border border-slate-300 rounded-lg bg-white" />
               <input type="tel" placeholder="Mobile Phone" autoComplete="tel" required value={newAddr.phone} onChange={(e) => setNewAddr({ ...newAddr, phone: e.target.value })} className="text-xs p-2 border border-slate-300 rounded-lg bg-white" />
@@ -278,9 +332,13 @@ const ProfilePage = () => {
               <input type="text" placeholder="State" autoComplete="address-level1" required value={newAddr.state} onChange={(e) => setNewAddr({ ...newAddr, state: e.target.value })} className="text-xs p-2 border border-slate-300 rounded-lg bg-white" />
               <input type="text" placeholder="PIN Code" autoComplete="postal-code" inputMode="numeric" required value={newAddr.postal_code} onChange={(e) => setNewAddr({ ...newAddr, postal_code: e.target.value })} className="text-xs p-2 border border-slate-300 rounded-lg bg-white" />
             </div>
+            <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
+              <input type="checkbox" checked={!!newAddr.is_default} onChange={(e) => setNewAddr({ ...newAddr, is_default: e.target.checked })} />
+              <span>Set as default delivery address</span>
+            </label>
             <div className="flex gap-2">
-              <button type="submit" className="px-4 py-1.5 bg-[#FFBE00] text-black rounded-lg text-xs font-black">Save Address</button>
-              <button type="button" onClick={() => setShowAddAddr(false)} className="px-4 py-1.5 bg-slate-200 text-slate-700 rounded-lg text-xs font-bold">Cancel</button>
+              <button type="submit" className="px-4 py-1.5 bg-[#FFBE00] text-black rounded-lg text-xs font-black">{editingAddrId ? 'Update Address' : 'Save Address'}</button>
+              <button type="button" onClick={() => { setShowAddAddr(false); setEditingAddrId(null); }} className="px-4 py-1.5 bg-slate-200 text-slate-700 rounded-lg text-xs font-bold">Cancel</button>
             </div>
           </form>
         )}
@@ -290,16 +348,26 @@ const ProfilePage = () => {
             <p className="text-xs text-slate-500 py-4">No addresses added yet.</p>
           ) : (
             addresses.map((a) => (
-              <div key={a.id} className="p-3.5 bg-slate-50 rounded-xl border border-slate-200 text-xs space-y-1 relative">
+              <div key={a.id} className="p-3.5 bg-slate-50 rounded-xl border border-slate-200 text-xs space-y-1.5">
                 <div className="flex items-center justify-between">
                   <span className="font-bold text-slate-900">{a.full_name}</span>
                   {a.is_default && <span className="text-[10px] font-bold bg-amber-100 text-amber-900 px-2 py-0.5 rounded">Default</span>}
                 </div>
                 <p className="text-slate-600">{a.street_address}, {a.city}, {a.state} - {a.postal_code}</p>
                 <p className="text-slate-500">Phone: {a.phone}</p>
-                <button type="button" onClick={() => handleDeleteAddress(a.id)} className="absolute bottom-3 right-3 text-slate-400 hover:text-rose-600" aria-label="Delete address">
-                  <Trash2 className="w-4 h-4" />
-                </button>
+                <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-200/70">
+                  {!a.is_default && (
+                    <button type="button" onClick={() => handleSetDefaultAddress(a.id)} className="text-[11px] font-bold text-[#B48200] hover:underline">
+                      Set Default
+                    </button>
+                  )}
+                  <button type="button" onClick={() => handleEditAddress(a)} className="text-slate-600 hover:text-blue-600 inline-flex items-center gap-1 font-semibold" aria-label="Edit address">
+                    <Edit2 className="w-3.5 h-3.5" /> Edit
+                  </button>
+                  <button type="button" onClick={() => handleDeleteAddress(a.id)} className="text-slate-400 hover:text-rose-600 inline-flex items-center gap-1 font-semibold" aria-label="Delete address">
+                    <Trash2 className="w-3.5 h-3.5" /> Delete
+                  </button>
+                </div>
               </div>
             ))
           )}

@@ -30,7 +30,15 @@ class BrandDetailView(generics.RetrieveUpdateDestroyAPIView):
     queryset = Brand.objects.all()
     serializer_class = BrandSerializer
     parser_classes = [MultiPartParser, FormParser, JSONParser]
-    lookup_field = 'id'
+
+    def get_object(self):
+        identifier = self.kwargs.get('identifier')
+        qs = self.get_queryset()
+        if not self.request.user or not self.request.user.is_staff:
+            qs = qs.filter(is_active=True)
+        if str(identifier).isdigit():
+            return generics.get_object_or_404(qs, id=int(identifier))
+        return generics.get_object_or_404(qs, slug=identifier)
 
     def get_permissions(self):
         if self.request.method in ['PUT', 'PATCH', 'DELETE']:

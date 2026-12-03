@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   Trash2,
@@ -7,7 +7,8 @@ import {
   ShoppingBag,
   Tag,
   Check,
-  AlertCircle
+  AlertCircle,
+  X
 } from 'lucide-react';
 import { useCart } from '../context/CartContext';
 import { useAuth } from '../context/AuthContext';
@@ -30,31 +31,76 @@ const CartPage = () => {
   const navigate = useNavigate();
 
   const [couponCode, setCouponCode] = useState('');
+  const [appliedCode, setAppliedCode] = useState('');
   const [couponDiscount, setCouponDiscount] = useState(0);
   const [couponMsg, setCouponMsg] = useState('');
   const [couponError, setCouponError] = useState('');
   const [applyingCoupon, setApplyingCoupon] = useState(false);
+  const [availableCoupons, setAvailableCoupons] = useState([]);
 
-  const handleApplyCoupon = async (e) => {
-    e.preventDefault();
-    if (!couponCode.trim()) return;
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    api.get('coupons/available/')
+      .then((res) => setAvailableCoupons(res.data || []))
+      .catch(() => setAvailableCoupons([]));
+  }, [isAuthenticated]);
+
+  const applyCouponByCode = async (codeToApply) => {
+    const clean = (codeToApply || '').trim().toUpperCase();
+    if (!clean) return;
     setApplyingCoupon(true);
     setCouponMsg('');
     setCouponError('');
     try {
       const res = await api.post('coupons/apply/', {
-        code: couponCode.trim(),
+        code: clean,
         subtotal,
       });
-      setCouponDiscount(res.data.discount);
+      setCouponCode(res.data.code || clean);
+      setAppliedCode(res.data.code || clean);
+      setCouponDiscount(Number(res.data.discount || 0));
       setCouponMsg(res.data.message);
     } catch (err) {
       setCouponError(err.response?.data?.error || 'Invalid coupon code');
+      setAppliedCode('');
       setCouponDiscount(0);
     } finally {
       setApplyingCoupon(false);
     }
   };
+
+  const handleApplyCoupon = async (e) => {
+    e.preventDefault();
+    await applyCouponByCode(couponCode);
+  };
+
+  const handleRemoveCoupon = async () => {
+    try {
+      await api.post('coupons/remove/');
+    } catch {
+      // ignore
+    }
+    setCouponCode('');
+    setAppliedCode('');
+    setCouponDiscount(0);
+    setCouponMsg('');
+    setCouponError('');
+  };
+
+  useEffect(() => {
+    if (!appliedCode || subtotal <= 0) return;
+    api.post('coupons/validate/', { code: appliedCode, subtotal })
+      .then((res) => {
+        setCouponDiscount(Number(res.data.discount || 0));
+        setCouponError('');
+      })
+      .catch((err) => {
+        setCouponError(err.response?.data?.error || 'Coupon no longer meets requirements');
+        setAppliedCode('');
+        setCouponDiscount(0);
+        setCouponMsg('');
+      });
+  }, [subtotal, appliedCode]);
 
   const finalGrandTotal = Math.max(0, grandTotal - couponDiscount);
 
@@ -166,14 +212,19 @@ const CartPage = () => {
             </h3>
 
             {couponMsg && (
-              <div role="status" className="p-2.5 bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold rounded-xl flex items-center gap-1.5">
-                <Check className="w-4 h-4 text-emerald-600" />
-                <span>{couponMsg}</span>
+              <div role="status" className="p-2.5 bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold rounded-xl flex items-center justify-between gap-2">
+                <span className="flex items-center gap-1.5">
+                  <Check className="w-4 h-4 text-emerald-600 flex-shrink-0" />
+                  <span>{couponMsg}</span>
+                </span>
+                <button type="button" onClick={handleRemoveCoupon} className="text-rose-600 hover:text-rose-800 text-[11px] font-bold flex items-center gap-0.5" aria-label="Remove coupon">
+                  <X className="w-3.5 h-3.5" /> Remove
+                </button>
               </div>
             )}
             {couponError && (
               <div role="alert" className="p-2.5 bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold rounded-xl flex items-center gap-1.5">
-                <AlertCircle className="w-4 h-4 text-rose-600" />
+                <AlertCircle className="w-4 h-4 text-rose-600 flex-shrink-0" />
                 <span>{couponError}</span>
               </div>
             )}
@@ -194,6 +245,29 @@ const CartPage = () => {
                 {applyingCoupon ? '...' : 'Apply'}
               </button>
             </form>
+
+            {availableCoupons.length > 0 && (
+              <div className="pt-2 border-t border-slate-100 space-y-1.5">
+                <p className="text-[11px] font-bold text-slate-500">Available Offers:</p>
+                <div className="flex flex-wrap gap-1.5">
+                  {availableCoupons.slice(0, 5).map((c) => (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() => { setCouponCode(c.code); applyCouponByCode(c.code); }}
+                      className={`text-[10px] font-mono font-bold px-2 py-1 rounded-lg border transition ${
+                        appliedCode === c.code
+                          ? 'bg-[#FFBE00] border-[#FFBE00] text-black'
+                          : 'bg-slate-50 border-slate-200 text-slate-700 hover:border-[#FFBE00]'
+                      }`}
+                      title={`Min order ₹${c.min_purchase}`}
+                    >
+                      {c.code} ({c.discount_type === 'percentage' ? `${c.discount_value}%` : `₹${c.discount_value}`} off)
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
 
           <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-4">
@@ -211,7 +285,7 @@ const CartPage = () => {
               )}
               {couponDiscount > 0 && (
                 <div className="flex justify-between text-emerald-600 font-semibold">
-                  <span>Coupon Savings ({couponCode})</span>
+                  <span>Coupon Savings ({appliedCode})</span>
                   <span>-₹{couponDiscount.toLocaleString('en-IN')}</span>
                 </div>
               )}
@@ -228,7 +302,7 @@ const CartPage = () => {
 
             <button
               type="button"
-              onClick={() => navigate('/checkout', { state: { couponCode: couponDiscount > 0 ? couponCode : '', couponDiscount } })}
+              onClick={() => navigate('/checkout', { state: { couponCode: couponDiscount > 0 ? appliedCode : '', couponDiscount } })}
               className="w-full py-3.5 bg-[#FFBE00] hover:bg-[#E5A800] text-[#0B0B0C] rounded-xl text-xs font-black uppercase tracking-wider shadow-lg shadow-[#FFBE00]/25 transition flex items-center justify-center space-x-2"
             >
               <span>Proceed to Checkout</span>

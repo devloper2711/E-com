@@ -94,6 +94,29 @@ class CartCheckoutOrderWorkflowTests(APITestCase):
         self.assertEqual(cp_res.status_code, status.HTTP_200_OK)
         self.assertEqual(cp_res.data['discount'], 420.0)
 
+        # Checkout summary preview (intra-state Karnataka vs inter-state Maharashtra + express)
+        sum_intra = self.client.post('/api/orders/checkout/summary/', {
+            'state': 'Karnataka',
+            'shipping_method': 'standard',
+            'coupon_code': 'WELCOME10',
+        }, format='json')
+        self.assertEqual(sum_intra.status_code, status.HTTP_200_OK)
+        self.assertTrue(sum_intra.data['stock_valid'])
+        self.assertEqual(sum_intra.data['grand_total'], 3780.0)
+        self.assertGreater(sum_intra.data['cgst_amount'], 0)
+        self.assertEqual(sum_intra.data['igst_amount'], 0.0)
+
+        sum_inter = self.client.post('/api/orders/checkout/summary/', {
+            'state': 'Maharashtra',
+            'shipping_method': 'express',
+            'coupon_code': 'WELCOME10',
+        }, format='json')
+        self.assertEqual(sum_inter.status_code, status.HTTP_200_OK)
+        self.assertTrue(sum_inter.data['is_interstate'])
+        self.assertEqual(sum_inter.data['delivery_charge'], 99.0)
+        self.assertEqual(sum_inter.data['grand_total'], 3879.0)
+        self.assertGreater(sum_inter.data['igst_amount'], 0)
+
         # COD checkout (intra-state Karnataka -> CGST + SGST)
         chk = self.client.post('/api/orders/checkout/', {
             'full_name': 'Shopper One',

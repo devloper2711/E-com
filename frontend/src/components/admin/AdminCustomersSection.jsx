@@ -83,7 +83,7 @@ const AdminCustomersSection = ({ isSuperAdmin }) => {
         </div>
       </div>
 
-      <div tabindex="0" role="region" aria-label="Customers list" className="overflow-x-auto">
+      <div tabIndex="0" role="region" aria-label="Customers list" className="overflow-x-auto">
         <table className="w-full text-xs text-left">
           <thead className="bg-slate-50 text-slate-500 uppercase tracking-wider">
             <tr>

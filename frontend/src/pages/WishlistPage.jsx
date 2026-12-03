@@ -1,21 +1,34 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Heart, ShoppingBag, Trash2, ArrowRight } from 'lucide-react';
+import { Heart, ShoppingBag, Trash2, CheckCircle2, AlertCircle } from 'lucide-react';
 import { useWishlist } from '../context/WishlistContext';
 import { useCart } from '../context/CartContext';
+import api from '../api/axios';
 import ProductCard from '../components/ProductCard';
 
 const WishlistPage = () => {
-  const { wishlistItems, wishlistCount, removeFromWishlist, loading } = useWishlist();
-  const { addToCart } = useCart();
+  const { wishlistItems, wishlistCount, removeFromWishlist, fetchWishlist, loading } = useWishlist();
+  const { fetchCart } = useCart();
+  const [feedback, setFeedback] = useState({ type: '', text: '' });
 
   const handleMoveToCart = async (product, itemId) => {
+    setFeedback({ type: '', text: '' });
     try {
-      await addToCart(product.id, 1);
-      await removeFromWishlist(itemId);
-      alert('Moved product from wishlist to cart!');
+      const res = await api.post(`wishlist/item/${itemId}/move-to-cart/`);
+      await Promise.all([fetchCart(), fetchWishlist()]);
+      setFeedback({ type: 'success', text: res.data?.message || `Moved ${product.name} from wishlist to cart!` });
     } catch (err) {
-      alert(err.message || 'Failed to move to cart');
+      setFeedback({ type: 'error', text: err.response?.data?.error || err.message || 'Failed to move to cart' });
+    }
+  };
+
+  const handleRemove = async (itemId) => {
+    setFeedback({ type: '', text: '' });
+    try {
+      await removeFromWishlist(itemId);
+      setFeedback({ type: 'success', text: 'Removed item from wishlist.' });
+    } catch (err) {
+      setFeedback({ type: 'error', text: err.response?.data?.error || 'Failed to remove item' });
     }
   };
 
@@ -28,9 +41,23 @@ const WishlistPage = () => {
         </div>
       </div>
 
+      {feedback.text && (
+        <div
+          role={feedback.type === 'error' ? 'alert' : 'status'}
+          className={`p-3 rounded-xl text-xs font-bold flex items-center gap-2 border ${
+            feedback.type === 'error'
+              ? 'bg-rose-50 text-rose-800 border-rose-200'
+              : 'bg-emerald-50 text-emerald-800 border-emerald-200'
+          }`}
+        >
+          {feedback.type === 'error' ? <AlertCircle className="w-4 h-4 flex-shrink-0" /> : <CheckCircle2 className="w-4 h-4 flex-shrink-0" />}
+          <span>{feedback.text}</span>
+        </div>
+      )}
+
       {loading ? (
         <div className="text-center py-16">
-          <div className="w-10 h-10 border-4 border-blue-600 border-t-transparent rounded-full animate-spin mx-auto mb-3"></div>
+          <div className="w-10 h-10 border-4 border-[#FFBE00] border-t-transparent rounded-full animate-spin mx-auto mb-3"></div>
           <p className="text-xs text-slate-500">Loading wishlist items...</p>
         </div>
       ) : wishlistItems.length === 0 ? (
@@ -40,7 +67,7 @@ const WishlistPage = () => {
           <p className="text-xs text-slate-500">Tap the heart icon on any product card to save it here.</p>
           <Link
             to="/products"
-            className="inline-block mt-2 px-5 py-2.5 bg-blue-600 text-white font-bold text-xs rounded-xl"
+            className="inline-block mt-2 px-5 py-2.5 bg-[#FFBE00] hover:bg-[#E5A800] text-[#0B0B0C] font-black text-xs rounded-xl"
           >
             Browse Products
           </Link>
@@ -60,7 +87,7 @@ const WishlistPage = () => {
                 </button>
                 <button
                   type="button"
-                  onClick={() => removeFromWishlist(item.id)}
+                  onClick={() => handleRemove(item.id)}
                   className="py-1.5 bg-slate-100 hover:bg-rose-50 text-slate-600 hover:text-rose-600 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1"
                 >
                   <Trash2 className="w-3.5 h-3.5" /> Remove

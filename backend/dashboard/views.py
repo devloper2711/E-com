@@ -273,8 +273,13 @@ class WebsiteSettingView(APIView):
     def get(self, request):
         setting, _ = WebsiteSetting.objects.get_or_create(id=1)
         data = WebsiteSettingSerializer(setting).data
-        # Never expose secret keys to unauthenticated/customer users
-        if not request.user or not request.user.is_authenticated or not request.user.is_superuser:
+        # Never expose secret keys to unauthenticated/non-super-admin users
+        is_super = bool(
+            request.user
+            and request.user.is_authenticated
+            and (request.user.is_superuser or (hasattr(request.user, 'profile') and request.user.profile.is_super_admin()))
+        )
+        if not is_super:
             data.pop('razorpay_key_secret', None)
         return Response(data)
 

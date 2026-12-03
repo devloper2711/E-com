@@ -142,3 +142,12 @@ class AccountsAndSecurityTests(APITestCase):
         self.client.force_authenticate(user=self.admin_user)
         self.assertEqual(self.client.get('/api/accounts/admin/audit-logs/').status_code, status.HTTP_200_OK)
         self.assertEqual(self.client.get('/api/accounts/admin/customers/').status_code, status.HTTP_200_OK)
+
+    def test_expired_jwt_rejected(self):
+        from datetime import timedelta
+        from rest_framework_simplejwt.tokens import AccessToken
+        token = AccessToken.for_user(self.customer)
+        token.set_exp(lifetime=-timedelta(minutes=5))
+        self.client.credentials(HTTP_AUTHORIZATION=f'Bearer {str(token)}')
+        res = self.client.get('/api/accounts/profile/')
+        self.assertEqual(res.status_code, status.HTTP_401_UNAUTHORIZED)

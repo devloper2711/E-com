@@ -74,6 +74,7 @@ const AdminDashboardPage = () => {
   const [editingProduct, setEditingProduct] = useState(null);
   const [galleryProduct, setGalleryProduct] = useState(null);
   const [variantProduct, setVariantProduct] = useState(null);
+  const [editingVariantId, setEditingVariantId] = useState(null);
   const [variantForm, setVariantForm] = useState({ name: '', sku: '', price_modifier: 0, stock_quantity: 10, is_active: true });
 
   // Category & Brand modals
@@ -485,22 +486,31 @@ const AdminDashboardPage = () => {
     e.preventDefault();
     if (!variantProduct) return;
     try {
-      await api.post(`products/admin/${variantProduct.id}/variants/`, variantForm);
+      if (editingVariantId) {
+        await api.put(`products/admin/${variantProduct.id}/variants/${editingVariantId}/`, variantForm);
+        setEditingVariantId(null);
+      } else {
+        await api.post(`products/admin/${variantProduct.id}/variants/`, variantForm);
+      }
       setVariantForm({ name: '', sku: `${variantProduct.sku}-V`, price_modifier: 0, stock_quantity: 10, is_active: true });
       const res = await api.get(`products/admin/${variantProduct.id}/`);
       setVariantProduct(res.data);
       fetchCatalogMeta();
     } catch (err) {
-      alert(JSON.stringify(err.response?.data || 'Failed to add variant'));
+      alert(JSON.stringify(err.response?.data || 'Failed to save variant'));
     }
   };
 
   const handleDeleteVariant = async (varId) => {
     if (!variantProduct) return;
-    await api.delete(`products/admin/${variantProduct.id}/variants/${varId}/`);
-    const res = await api.get(`products/admin/${variantProduct.id}/`);
-    setVariantProduct(res.data);
-    fetchCatalogMeta();
+    try {
+      await api.delete(`products/admin/${variantProduct.id}/variants/${varId}/`);
+      const res = await api.get(`products/admin/${variantProduct.id}/`);
+      setVariantProduct(res.data);
+      fetchCatalogMeta();
+    } catch {
+      alert('Failed to delete variant');
+    }
   };
 
   const handleBrandSubmit = async (e) => {
@@ -951,7 +961,7 @@ const AdminDashboardPage = () => {
               </div>
             </div>
 
-            <div tabindex="0" role="region" aria-label="Products catalog table" className="overflow-x-auto">
+            <div tabIndex="0" role="region" aria-label="Products catalog table" className="overflow-x-auto">
               <table className="w-full text-xs text-left">
                 <thead className="bg-slate-50 text-slate-500 uppercase tracking-wider">
                   <tr>
@@ -1223,9 +1233,13 @@ const AdminDashboardPage = () => {
                         <button
                           type="button"
                           onClick={async () => {
-                            await api.post(`inventory/admin/purchases/${po.id}/receive/`);
-                            api.get('inventory/admin/purchases/').then((r) => setPurchaseOrders(r.data.results || r.data || []));
-                            fetchCatalogMeta();
+                            try {
+                              await api.post(`inventory/admin/purchases/${po.id}/receive/`);
+                              api.get('inventory/admin/purchases/').then((r) => setPurchaseOrders(r.data.results || r.data || []));
+                              fetchCatalogMeta();
+                            } catch (err) {
+                              alert(err.response?.data?.error || 'Failed to receive GRN');
+                            }
                           }}
                           className="px-3 py-1.5 bg-emerald-600 text-white rounded-lg font-bold"
                         >
@@ -1598,7 +1612,8 @@ const AdminDashboardPage = () => {
                       </div>
                       <div className="flex gap-1">
                         <button type="button" onClick={async () => { await api.put(`reviews/admin/${r.id}/status/`, { status: 'approved' }); api.get('reviews/admin/all/').then((res) => setReviews(res.data.results || res.data || [])); }} className="px-2 py-1 bg-emerald-100 text-emerald-800 rounded font-bold">Approve</button>
-                        <button type="button" onClick={async () => { await api.put(`reviews/admin/${r.id}/status/`, { status: 'rejected' }); api.get('reviews/admin/all/').then((res) => setReviews(res.data.results || res.data || [])); }} className="px-2 py-1 bg-rose-100 text-rose-800 rounded font-bold">Reject</button>
+                        <button type="button" onClick={async () => { await api.put(`reviews/admin/${r.id}/status/`, { status: 'rejected' }); api.get('reviews/admin/all/').then((res) => setReviews(res.data.results || res.data || [])); }} className="px-2 py-1 bg-amber-100 text-amber-800 rounded font-bold">Reject</button>
+                        <button type="button" onClick={async () => { if (!window.confirm('Delete this review permanently?')) return; await api.delete(`reviews/admin/${r.id}/status/`); api.get('reviews/admin/all/').then((res) => setReviews(res.data.results || res.data || [])); }} className="px-2 py-1 bg-rose-100 text-rose-800 rounded font-bold">Delete</button>
                       </div>
                     </div>
                   ))}
@@ -1872,13 +1887,25 @@ const AdminDashboardPage = () => {
           <div className="bg-white rounded-3xl max-w-lg w-full p-6 space-y-4 shadow-2xl text-xs">
             <div className="flex justify-between items-center pb-2 border-b">
               <h3 className="text-sm font-black">Variants for {variantProduct.name}</h3>
-              <button type="button" onClick={() => setVariantProduct(null)}><X className="w-4 h-4" /></button>
+              <button type="button" onClick={() => { setVariantProduct(null); setEditingVariantId(null); }}><X className="w-4 h-4" /></button>
             </div>
             <div className="space-y-2 max-h-48 overflow-y-auto">
               {(variantProduct.variants || []).map((v) => (
-                <div key={v.id} className="p-2.5 bg-slate-50 rounded-xl border flex justify-between items-center">
+                <div key={v.id} className="p-2.5 bg-slate-50 rounded-xl border flex justify-between items-center gap-2">
                   <span><strong>{v.name}</strong> ({v.sku}) • +₹{v.price_modifier} • Stock: {v.stock_quantity}</span>
-                  <button type="button" onClick={() => handleDeleteVariant(v.id)} className="text-rose-600 font-bold">Delete</button>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingVariantId(v.id);
+                        setVariantForm({ name: v.name, sku: v.sku, price_modifier: v.price_modifier, stock_quantity: v.stock_quantity, is_active: v.is_active });
+                      }}
+                      className="text-blue-600 font-bold"
+                    >
+                      Edit
+                    </button>
+                    <button type="button" onClick={() => handleDeleteVariant(v.id)} className="text-rose-600 font-bold">Delete</button>
+                  </div>
                 </div>
               ))}
             </div>
@@ -1889,7 +1916,23 @@ const AdminDashboardPage = () => {
                 <input type="number" step="0.01" placeholder="Price Modifier (₹)" value={variantForm.price_modifier} onChange={(e) => setVariantForm({ ...variantForm, price_modifier: e.target.value })} className="p-2 border rounded-xl" />
                 <input type="number" min="0" placeholder="Stock" value={variantForm.stock_quantity} onChange={(e) => setVariantForm({ ...variantForm, stock_quantity: e.target.value })} className="p-2 border rounded-xl" />
               </div>
-              <button type="submit" className="w-full py-2 bg-[#FFBE00] text-black font-black rounded-xl">Add Variant</button>
+              <div className="flex gap-2">
+                <button type="submit" className="flex-1 py-2 bg-[#FFBE00] text-black font-black rounded-xl">
+                  {editingVariantId ? 'Update Variant' : 'Add Variant'}
+                </button>
+                {editingVariantId && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingVariantId(null);
+                      setVariantForm({ name: '', sku: `${variantProduct.sku}-V`, price_modifier: 0, stock_quantity: 10, is_active: true });
+                    }}
+                    className="px-4 py-2 bg-slate-100 text-slate-700 font-bold rounded-xl"
+                  >
+                    Cancel
+                  </button>
+                )}
+              </div>
             </form>
           </div>
         </div>
@@ -1924,6 +1967,14 @@ const AdminDashboardPage = () => {
             <form onSubmit={handleCategorySubmit} className="space-y-3">
               <input type="text" required placeholder="Category Name" value={categoryForm.name} onChange={(e) => setCategoryForm({ ...categoryForm, name: e.target.value, slug: e.target.value.toLowerCase().replace(/\s+/g, '-') })} className="w-full p-2.5 border rounded-xl" />
               <input type="text" required placeholder="Slug" value={categoryForm.slug} onChange={(e) => setCategoryForm({ ...categoryForm, slug: e.target.value })} className="w-full p-2.5 border rounded-xl" />
+              <select value={categoryForm.parent || ''} onChange={(e) => setCategoryForm({ ...categoryForm, parent: e.target.value })} className="w-full p-2.5 border rounded-xl bg-white">
+                <option value="">Top-Level Category (No Parent)</option>
+                {categories
+                  .filter((c) => !c.parent && (!editingCategory || c.id !== editingCategory.id))
+                  .map((c) => (
+                    <option key={c.id} value={c.id}>Parent: {c.name}</option>
+                  ))}
+              </select>
               <input type="url" placeholder="Category Image URL (optional)" value={categoryForm.image} onChange={(e) => setCategoryForm({ ...categoryForm, image: e.target.value })} className="w-full p-2.5 border rounded-xl" />
               <input type="file" accept="image/*" onChange={(e) => setCategoryForm({ ...categoryForm, image_file: e.target.files[0] })} className="w-full p-2 border rounded-xl" />
               <textarea rows="2" placeholder="Description" value={categoryForm.description} onChange={(e) => setCategoryForm({ ...categoryForm, description: e.target.value })} className="w-full p-2.5 border rounded-xl" />
@@ -2009,9 +2060,13 @@ const AdminDashboardPage = () => {
             <form
               onSubmit={async (e) => {
                 e.preventDefault();
-                await api.post('inventory/admin/suppliers/', supplierForm);
-                setShowSupplierModal(false);
-                api.get('inventory/admin/suppliers/').then((r) => setSuppliers(r.data.results || r.data || []));
+                try {
+                  await api.post('inventory/admin/suppliers/', supplierForm);
+                  setShowSupplierModal(false);
+                  api.get('inventory/admin/suppliers/').then((r) => setSuppliers(r.data.results || r.data || []));
+                } catch (err) {
+                  alert(JSON.stringify(err.response?.data || 'Failed to save supplier'));
+                }
               }}
               className="space-y-3"
             >
@@ -2035,9 +2090,13 @@ const AdminDashboardPage = () => {
             <form
               onSubmit={async (e) => {
                 e.preventDefault();
-                await api.post('inventory/admin/purchases/', poForm);
-                setShowPOModal(false);
-                api.get('inventory/admin/purchases/').then((r) => setPurchaseOrders(r.data.results || r.data || []));
+                try {
+                  await api.post('inventory/admin/purchases/', poForm);
+                  setShowPOModal(false);
+                  api.get('inventory/admin/purchases/').then((r) => setPurchaseOrders(r.data.results || r.data || []));
+                } catch (err) {
+                  alert(JSON.stringify(err.response?.data || 'Failed to create Purchase Order'));
+                }
               }}
               className="space-y-3"
             >

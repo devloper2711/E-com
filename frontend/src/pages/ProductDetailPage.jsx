@@ -13,7 +13,9 @@ import {
   ChevronRight,
   ZoomIn,
   X,
-  Plus
+  Plus,
+  Edit2,
+  Trash2
 } from 'lucide-react';
 import api, { resolveMediaUrl } from '../api/axios';
 import { useCart } from '../context/CartContext';
@@ -27,7 +29,7 @@ const ProductDetailPage = () => {
   const location = useLocation();
   const { addToCart } = useCart();
   const { isInWishlist, toggleWishlist } = useWishlist();
-  const { isAuthenticated } = useAuth();
+  const { user, isAuthenticated } = useAuth();
 
   const zoomDialogRef = useRef(null);
   const zoomTitleId = useId();
@@ -47,6 +49,7 @@ const ProductDetailPage = () => {
   const [reviewRating, setReviewRating] = useState(5);
   const [reviewTitle, setReviewTitle] = useState('');
   const [reviewComment, setReviewComment] = useState('');
+  const [editingReviewId, setEditingReviewId] = useState(null);
   const [submittingReview, setSubmittingReview] = useState(false);
   const [reviewSuccess, setReviewSuccess] = useState(false);
 
@@ -210,20 +213,48 @@ const ProductDetailPage = () => {
     }
     setSubmittingReview(true);
     try {
-      const res = await api.post(`reviews/product/${product.id}/create/`, {
-        rating: reviewRating,
-        title: reviewTitle,
-        comment: reviewComment,
-      });
+      const res = editingReviewId
+        ? await api.put(`reviews/${editingReviewId}/`, {
+            rating: reviewRating,
+            title: reviewTitle,
+            comment: reviewComment,
+          })
+        : await api.post(`reviews/product/${product.id}/create/`, {
+            rating: reviewRating,
+            title: reviewTitle,
+            comment: reviewComment,
+          });
       setReviews([res.data, ...reviews.filter((r) => r.id !== res.data.id)]);
       setReviewSuccess(true);
+      setEditingReviewId(null);
       setReviewComment('');
       setReviewTitle('');
+      const refreshed = await api.get(`products/detail/${identifier}/`);
+      setProduct(refreshed.data);
       setTimeout(() => setReviewSuccess(false), 3000);
     } catch (err) {
       setCartFeedback(err.response?.data?.error || 'Failed to submit review');
     } finally {
       setSubmittingReview(false);
+    }
+  };
+
+  const handleEditReview = (r) => {
+    setEditingReviewId(r.id);
+    setReviewRating(r.rating);
+    setReviewTitle(r.title || '');
+    setReviewComment(r.comment || '');
+  };
+
+  const handleDeleteReview = async (reviewId) => {
+    if (!window.confirm('Delete your review?')) return;
+    try {
+      await api.delete(`reviews/${reviewId}/`);
+      setReviews((prev) => prev.filter((r) => r.id !== reviewId));
+      const refreshed = await api.get(`products/detail/${identifier}/`);
+      setProduct(refreshed.data);
+    } catch (err) {
+      setCartFeedback(err.response?.data?.error || 'Failed to delete review');
     }
   };
 
@@ -567,8 +598,19 @@ const ProductDetailPage = () => {
         </div>
 
         <form onSubmit={handleReviewSubmit} className="bg-slate-50 p-5 rounded-2xl border border-slate-200 space-y-3">
-          <h3 className="text-xs font-bold text-slate-800 uppercase">Write a Review</h3>
-          {reviewSuccess && <p className="text-xs font-bold text-emerald-700">Review submitted successfully!</p>}
+          <div className="flex items-center justify-between">
+            <h3 className="text-xs font-bold text-slate-800 uppercase">{editingReviewId ? 'Edit Your Review' : 'Write a Review'}</h3>
+            {editingReviewId && (
+              <button
+                type="button"
+                onClick={() => { setEditingReviewId(null); setReviewTitle(''); setReviewComment(''); setReviewRating(5); }}
+                className="text-[11px] font-bold text-slate-500 hover:underline"
+              >
+                Cancel Edit
+              </button>
+            )}
+          </div>
+          {reviewSuccess && <p className="text-xs font-bold text-emerald-700">Review saved successfully!</p>}
           <div className="flex flex-wrap gap-3">
             <select value={reviewRating} onChange={(e) => setReviewRating(Number(e.target.value))} className="text-xs p-2 border border-slate-300 rounded-xl bg-white">
               {[5, 4, 3, 2, 1].map((r) => <option key={r} value={r}>{r} Stars</option>)}
@@ -590,7 +632,7 @@ const ProductDetailPage = () => {
             className="w-full text-xs p-2.5 border border-slate-300 rounded-xl bg-white"
           />
           <button type="submit" disabled={submittingReview} className="px-5 py-2 bg-[#0B0B0C] text-white text-xs font-bold rounded-xl">
-            {submittingReview ? 'Submitting...' : 'Submit Review'}
+            {submittingReview ? 'Saving...' : editingReviewId ? 'Update Review' : 'Submit Review'}
           </button>
         </form>
 
@@ -598,22 +640,39 @@ const ProductDetailPage = () => {
           {reviews.length === 0 ? (
             <p className="text-xs text-slate-500">No written reviews yet. Be the first to review this product!</p>
           ) : (
-            reviews.map((r) => (
-              <div key={r.id} className="p-4 rounded-2xl border border-slate-100 bg-slate-50/50 space-y-1.5">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs font-bold text-slate-900">{r.user_username || r.user?.username || 'Customer'}</span>
-                    <span className="text-[10px] text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded font-bold">Verified</span>
+            reviews.map((r) => {
+              const isOwn = isAuthenticated && (user?.id === r.user?.id || user?.username === r.user_username);
+              return (
+                <div key={r.id} className="p-4 rounded-2xl border border-slate-100 bg-slate-50/50 space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs font-bold text-slate-900">{r.user_username || r.user?.username || 'Customer'}</span>
+                      {r.is_verified_purchase && (
+                        <span className="text-[10px] text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded font-bold">Verified Purchase</span>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span className="text-[11px] text-slate-400">{new Date(r.created_at).toLocaleDateString()}</span>
+                      {isOwn && (
+                        <>
+                          <button type="button" onClick={() => handleEditReview(r)} className="text-slate-500 hover:text-blue-600 p-1" aria-label="Edit review">
+                            <Edit2 className="w-3.5 h-3.5" />
+                          </button>
+                          <button type="button" onClick={() => handleDeleteReview(r.id)} className="text-slate-500 hover:text-rose-600 p-1" aria-label="Delete review">
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </>
+                      )}
+                    </div>
                   </div>
-                  <span className="text-[11px] text-slate-400">{new Date(r.created_at).toLocaleDateString()}</span>
+                  <div className="flex text-amber-400">
+                    {[...Array(r.rating)].map((_, i) => <Star key={i} className="w-3.5 h-3.5 fill-current" />)}
+                  </div>
+                  {r.title && <p className="text-xs font-bold text-slate-800">{r.title}</p>}
+                  <p className="text-xs text-slate-600">{r.comment}</p>
                 </div>
-                <div className="flex text-amber-400">
-                  {[...Array(r.rating)].map((_, i) => <Star key={i} className="w-3.5 h-3.5 fill-current" />)}
-                </div>
-                {r.title && <p className="text-xs font-bold text-slate-800">{r.title}</p>}
-                <p className="text-xs text-slate-600">{r.comment}</p>
-              </div>
-            ))
+              );
+            })
           )}
         </div>
       </section>

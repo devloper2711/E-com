@@ -265,7 +265,7 @@ const AdminOrdersSection = ({ products, categories, brands, onOrderUpdated }) =>
 
       {/* Orders Table */}
       <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
-        <div tabindex="0" role="region" aria-label="Orders table" className="overflow-x-auto">
+        <div tabIndex="0" role="region" aria-label="Orders table" className="overflow-x-auto">
           <table className="w-full text-xs text-left">
             <thead className="bg-slate-50 text-slate-500 uppercase tracking-wider">
               <tr>
