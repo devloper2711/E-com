@@ -17,7 +17,7 @@ const FaqPage = () => {
     },
     {
       q: "What payment methods do you support?",
-      a: "We support all major Indian digital payment methods via Razorpay: Google Pay, PhonePe, Paytm, BHIM UPI, Visa, MasterCard, RuPay debit & credit cards, Net Banking across 50+ banks, and Cash on Delivery (COD) for eligible PIN codes.",
+      a: "Cash on Delivery (COD) is available for eligible Indian PIN codes. Online payment methods (UPI, Cards, Net Banking) can be activated once a payment gateway is connected.",
       category: "Payments"
     },
     {

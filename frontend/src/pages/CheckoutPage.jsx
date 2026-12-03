@@ -45,6 +45,10 @@ const CheckoutPage = () => {
   const [paymentMethod, setPaymentMethod] = useState('cod'); // 'cod', 'credit_card', 'debit_card', 'upi', 'netbanking'
   const [couponCode, setCouponCode] = useState(passedCoupon);
   const [couponDiscount, setCouponDiscount] = useState(passedCouponDiscount);
+  const [couponInput, setCouponInput] = useState(passedCoupon);
+  const [couponMsg, setCouponMsg] = useState('');
+  const [couponErr, setCouponErr] = useState('');
+  const [applyingCoupon, setApplyingCoupon] = useState(false);
 
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
@@ -95,6 +99,26 @@ const CheckoutPage = () => {
     setCity(addr.city);
     setStateName(addr.state);
     setPostalCode(addr.postal_code);
+  };
+
+  const handleApplyCoupon = async () => {
+    const code = couponInput.trim().toUpperCase();
+    if (!code) return;
+    setApplyingCoupon(true);
+    setCouponMsg('');
+    setCouponErr('');
+    try {
+      const res = await api.post('coupons/apply/', { code, subtotal });
+      setCouponCode(res.data.code || code);
+      setCouponDiscount(Number(res.data.discount || 0));
+      setCouponMsg(res.data.message || `Coupon ${code} applied!`);
+    } catch (err) {
+      setCouponErr(err.response?.data?.error || 'Invalid or inapplicable coupon code');
+      setCouponCode('');
+      setCouponDiscount(0);
+    } finally {
+      setApplyingCoupon(false);
+    }
   };
 
   const handlePlaceOrder = async (e) => {
@@ -380,6 +404,27 @@ const CheckoutPage = () => {
               </div>
 
               <div className="pt-3 border-t border-slate-100 space-y-2 text-xs text-slate-600">
+                <div className="pb-2">
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={couponInput}
+                      onChange={(e) => setCouponInput(e.target.value.toUpperCase())}
+                      placeholder="Promo coupon (e.g. WELCOME10)"
+                      className="flex-1 text-xs px-3 py-2 border border-slate-300 rounded-xl uppercase outline-none focus:border-[#FFBE00]"
+                    />
+                    <button
+                      type="button"
+                      disabled={applyingCoupon || !couponInput.trim()}
+                      onClick={handleApplyCoupon}
+                      className="px-3.5 py-2 bg-slate-900 hover:bg-black text-white rounded-xl text-xs font-bold disabled:opacity-50"
+                    >
+                      {applyingCoupon ? '...' : 'Apply'}
+                    </button>
+                  </div>
+                  {couponMsg && <p className="text-[11px] font-semibold text-emerald-700 mt-1">{couponMsg}</p>}
+                  {couponErr && <p className="text-[11px] font-semibold text-rose-600 mt-1">{couponErr}</p>}
+                </div>
                 <div className="flex justify-between">
                   <span>Items Subtotal</span>
                   <span>₹{Number(subtotal).toLocaleString('en-IN')}</span>

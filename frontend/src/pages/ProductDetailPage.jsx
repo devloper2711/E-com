@@ -70,8 +70,9 @@ const ProductDetailPage = () => {
           setSelectedImage(resolveMediaUrl(''));
         }
 
-        const revRes = await api.get(`reviews/product/${res.data.id}/`);
-        setReviews(revRes.data);
+        api.get(`reviews/product/${res.data.id}/`)
+          .then((revRes) => setReviews(revRes.data || []))
+          .catch(() => setReviews([]));
 
         if (isAuthenticated) {
           api.post('accounts/recently-viewed/', { product_id: res.data.id }).catch(() => {});
@@ -142,7 +143,7 @@ const ProductDetailPage = () => {
     }
     try {
       setActionLoading(true);
-      await addToCart(product.id, quantity);
+      await addToCart(product.id, quantity, selectedVariant?.id || null);
       setCartFeedback('Added to your shopping cart!');
       setTimeout(() => setCartFeedback(''), 3000);
     } catch (err) {
@@ -159,7 +160,7 @@ const ProductDetailPage = () => {
     }
     try {
       setActionLoading(true);
-      await addToCart(product.id, quantity);
+      await addToCart(product.id, quantity, selectedVariant?.id || null);
       navigate('/checkout');
     } catch (err) {
       setCartFeedback(err.response?.data?.error || err.message || 'Unable to proceed');
@@ -194,7 +195,11 @@ const ProductDetailPage = () => {
       navigate('/login', { state: { from: location } });
       return;
     }
-    await toggleWishlist(product.id);
+    try {
+      await toggleWishlist(product.id);
+    } catch (err) {
+      setCartFeedback(err.response?.data?.error || err.message || 'Unable to update wishlist');
+    }
   };
 
   const handleReviewSubmit = async (e) => {

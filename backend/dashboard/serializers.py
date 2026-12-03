@@ -1,5 +1,5 @@
 from rest_framework import serializers
-from .models import HomepageBanner, WebsiteSetting, Notification, NewsletterSubscriber
+from .models import HomepageBanner, WebsiteSetting, Notification, NewsletterSubscriber, ContactMessage
 
 
 class HomepageBannerSerializer(serializers.ModelSerializer):
@@ -33,3 +33,13 @@ class NewsletterSubscriberSerializer(serializers.ModelSerializer):
     class Meta:
         model = NewsletterSubscriber
         fields = ['id', 'email', 'is_active', 'subscribed_at']
+
+
+class ContactMessageSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = ContactMessage
+        fields = [
+            'id', 'ticket_number', 'name', 'email', 'phone', 'subject',
+            'message', 'status', 'admin_notes', 'created_at', 'updated_at',
+        ]
+        read_only_fields = ['id', 'ticket_number', 'created_at', 'updated_at']

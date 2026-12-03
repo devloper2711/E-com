@@ -8,8 +8,11 @@ export const resolveMediaUrl = (url) => {
   if (url.startsWith('http://') || url.startsWith('https://') || url.startsWith('data:')) {
     return url;
   }
-  if (url.startsWith('/media/')) {
+  if (url.startsWith('/media/') || url.startsWith('/static/')) {
     return `${BACKEND_ORIGIN}${url}`;
+  }
+  if (url.startsWith('media/')) {
+    return `${BACKEND_ORIGIN}/${url}`;
   }
   return url;
 };

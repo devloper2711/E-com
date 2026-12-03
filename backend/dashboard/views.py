@@ -17,10 +17,16 @@ from categories.models import Category
 from brands.models import Brand
 from reviews.models import Review
 from reviews.serializers import ReviewSerializer
-from .models import HomepageBanner, WebsiteSetting, Notification, NewsletterSubscriber
-from .serializers import HomepageBannerSerializer, WebsiteSettingSerializer, NotificationSerializer
-from accounts.permissions import CanManageMarketing, IsSuperAdminUser, IsAdminOrViewer
+from .models import HomepageBanner, WebsiteSetting, Notification, NewsletterSubscriber, ContactMessage
+from .serializers import (
+    HomepageBannerSerializer,
+    WebsiteSettingSerializer,
+    NotificationSerializer,
+    ContactMessageSerializer,
+)
+from accounts.permissions import CanManageMarketing, CanManageSupport, IsSuperAdminUser, IsAdminOrViewer
 from accounts.audit import log_action
+from .notifications import dispatch_notification
 
 
 def _resolve_date_range(request):
@@ -568,3 +574,72 @@ class PublicReviewsView(APIView):
     def get(self, request):
         reviews = Review.objects.filter(status='approved').select_related('user', 'product').order_by('-rating', '-created_at')[:6]
         return Response(ReviewSerializer(reviews, many=True).data)
+
+
+class ContactMessageCreateView(APIView):
+    permission_classes = [permissions.AllowAny]
+
+    def post(self, request):
+        import uuid
+        name = (request.data.get('name') or '').strip()
+        email = (request.data.get('email') or '').strip().lower()
+        phone = (request.data.get('phone') or '').strip()
+        subject = (request.data.get('subject') or 'Order Inquiry').strip()
+        message = (request.data.get('message') or '').strip()
+
+        if not name or not email or '@' not in email or not message:
+            return Response(
+                {'error': 'Name, valid email address, and message are required.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        ticket_num = f"TKT-{uuid.uuid4().hex[:8].upper()}"
+        ticket = ContactMessage.objects.create(
+            ticket_number=ticket_num,
+            name=name,
+            email=email,
+            phone=phone,
+            subject=subject,
+            message=message,
+        )
+        dispatch_notification(
+            recipient=None,
+            audience='admin',
+            notification_type='contact_ticket',
+            title=f"New Support Ticket {ticket_num}: {subject}",
+            message=f"{name} ({email}) submitted a support inquiry: {message[:120]}",
+            related_url='/admin',
+            send_email=False,
+        )
+        return Response({
+            'ticket_number': ticket.ticket_number,
+            'message': 'Support ticket created successfully.',
+            'ticket': ContactMessageSerializer(ticket).data,
+        }, status=status.HTTP_201_CREATED)
+
+
+class AdminContactMessageListView(generics.ListAPIView):
+    permission_classes = [CanManageSupport]
+    queryset = ContactMessage.objects.all()
+    serializer_class = ContactMessageSerializer
+
+
+class AdminContactMessageDetailView(APIView):
+    permission_classes = [CanManageSupport]
+
+    def put(self, request, pk):
+        try:
+            ticket = ContactMessage.objects.get(pk=pk)
+        except ContactMessage.DoesNotExist:
+            return Response({'error': 'Ticket not found'}, status=status.HTTP_404_NOT_FOUND)
+
+        new_status = request.data.get('status')
+        if new_status:
+            if new_status not in {'new', 'in_progress', 'resolved'}:
+                return Response({'error': 'Invalid status'}, status=status.HTTP_400_BAD_REQUEST)
+            ticket.status = new_status
+        if 'admin_notes' in request.data:
+            ticket.admin_notes = request.data.get('admin_notes', '')
+        ticket.save()
+        log_action(request.user, 'UPDATE_TICKET', 'Support', ticket.id, ticket.ticket_number, f"Status: {ticket.status}", request)
+        return Response(ContactMessageSerializer(ticket).data)

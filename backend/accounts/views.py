@@ -83,6 +83,15 @@ class CustomTokenObtainPairView(TokenObtainPairView):
     serializer_class = CustomTokenObtainPairSerializer
 
 
+class LogoutView(APIView):
+    permission_classes = [permissions.AllowAny]
+
+    def post(self, request):
+        if request.user and request.user.is_authenticated:
+            log_action(request.user, 'LOGOUT', 'Accounts', request.user.id, request.user.username, 'User signed out', request)
+        return Response({'message': 'Logged out successfully.'}, status=status.HTTP_200_OK)
+
+
 class RegisterView(APIView):
     permission_classes = [permissions.AllowAny]
 
@@ -366,7 +375,7 @@ class PasswordResetRequestView(APIView):
         if user:
             uid = urlsafe_base64_encode(force_bytes(user.pk))
             token = default_token_generator.make_token(user)
-            frontend_origin = request.headers.get('Origin') or 'http://localhost:5173'
+            frontend_origin = request.headers.get('Origin') or getattr(settings, 'FRONTEND_URL', '').strip() or request.build_absolute_uri('/').rstrip('/')
             reset_link = f"{frontend_origin}/forgot-password?uid={uid}&token={token}"
             dispatch_notification(
                 recipient=user,

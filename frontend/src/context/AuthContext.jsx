@@ -93,6 +93,10 @@ export const AuthProvider = ({ children }) => {
   };
 
   const logout = () => {
+    const storedToken = localStorage.getItem('access_token');
+    if (storedToken) {
+      api.post('accounts/logout/').catch(() => {});
+    }
     localStorage.removeItem('access_token');
     localStorage.removeItem('refresh_token');
     localStorage.removeItem('user');

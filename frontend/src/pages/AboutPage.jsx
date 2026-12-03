@@ -46,7 +46,7 @@ const AboutPage = () => {
           </div>
           <h3 className="text-lg font-bold text-slate-900">Compliant & Secure Commerce</h3>
           <p className="text-xs text-slate-600 leading-relaxed">
-            Full compliance with Indian GST regulations, automated tax invoicing with HSN breakdowns, and 256-bit encrypted checkout via Razorpay.
+            Full compliance with Indian GST regulations, automated tax invoicing with HSN breakdowns, and Cash on Delivery support with server-validated order totals.
           </p>
         </div>
       </div>

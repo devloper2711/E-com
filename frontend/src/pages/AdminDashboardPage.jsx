@@ -138,6 +138,7 @@ const AdminDashboardPage = () => {
   const [bannerForm, setBannerForm] = useState({ title: '', subtitle: '', image_url: '', button_text: 'Shop Now', button_link: '/products', display_order: 0, is_active: true });
   const [reviews, setReviews] = useState([]);
   const [auditLogs, setAuditLogs] = useState([]);
+  const [supportTickets, setSupportTickets] = useState([]);
 
   // Admin Profile form
   const [adminProfileForm, setAdminProfileForm] = useState({
@@ -276,6 +277,7 @@ const AdminDashboardPage = () => {
       api.get('dashboard/banners/').then((r) => setBanners(r.data.results || r.data || [])).catch(() => {});
       api.get('reviews/admin/all/').then((r) => setReviews(r.data.results || r.data || [])).catch(() => {});
       api.get('accounts/admin/audit-logs/').then((r) => setAuditLogs(r.data.results || r.data || [])).catch(() => {});
+      api.get('dashboard/admin/contact/').then((r) => setSupportTickets(r.data.results || r.data || [])).catch(() => {});
     }
   }, [activeTab, isAdmin, fetchCatalogMeta, fetchNotifications]);
 
@@ -664,6 +666,49 @@ const AdminDashboardPage = () => {
       api.get('dashboard/banners/').then((r) => setBanners(r.data.results || r.data || []));
     } catch {
       alert('Failed to save banner');
+    }
+  };
+
+  const handleDeleteBanner = async (id) => {
+    if (!window.confirm('Delete this homepage banner?')) return;
+    try {
+      await api.delete(`dashboard/banners/${id}/`);
+      setBanners((prev) => prev.filter((b) => b.id !== id));
+    } catch {
+      alert('Failed to delete banner');
+    }
+  };
+
+  const handlePrintBillingDoc = async (docNumber) => {
+    try {
+      const res = await api.get(`orders/documents/${docNumber}/print/`, { responseType: 'text' });
+      const win = window.open('', '_blank');
+      if (win) {
+        win.document.write(res.data);
+        win.document.close();
+      }
+    } catch {
+      alert('Failed to load printable document.');
+    }
+  };
+
+  const handleCancelBillingDoc = async (docNumber) => {
+    if (!window.confirm(`Cancel document ${docNumber} and issue a Credit Note?`)) return;
+    try {
+      await api.post(`orders/admin/documents/${docNumber}/cancel/`, { reason: 'Administrative cancellation' });
+      const r = await api.get('orders/admin/documents/');
+      setBillingDocuments(r.data.results || r.data || []);
+    } catch (err) {
+      alert(err.response?.data?.error || 'Failed to cancel billing document');
+    }
+  };
+
+  const handleUpdateTicketStatus = async (id, newStatus) => {
+    try {
+      const res = await api.put(`dashboard/admin/contact/${id}/`, { status: newStatus });
+      setSupportTickets((prev) => prev.map((t) => (t.id === id ? res.data : t)));
+    } catch {
+      alert('Failed to update ticket status');
     }
   };
 
@@ -1380,12 +1425,23 @@ const AdminDashboardPage = () => {
                 {billingDocuments
                   .filter((d) => docTypeFilter === 'all' || d.document_type === docTypeFilter)
                   .map((d) => (
-                    <div key={d.id} className="p-3 bg-slate-50 rounded-xl border flex justify-between items-center">
+                    <div key={d.id} className="p-3 bg-slate-50 rounded-xl border flex flex-wrap justify-between items-center gap-2">
                       <div>
                         <span className="font-mono font-bold text-slate-900">{d.document_number}</span>
                         <span className="ml-2 text-slate-500">({d.document_type_display}) • Order {d.order_number}</span>
+                        {d.is_cancelled && <span className="ml-2 text-[10px] font-bold bg-rose-100 text-rose-700 px-1.5 py-0.5 rounded">Cancelled</span>}
                       </div>
-                      <span className="font-black">₹{Number(d.total_amount).toLocaleString('en-IN')}</span>
+                      <div className="flex items-center gap-2">
+                        <span className="font-black mr-2">₹{Number(d.total_amount).toLocaleString('en-IN')}</span>
+                        <button type="button" onClick={() => handlePrintBillingDoc(d.document_number)} className="px-2.5 py-1 bg-white border rounded-lg font-bold text-slate-700 hover:bg-slate-100">
+                          Print
+                        </button>
+                        {!d.is_cancelled && d.document_type !== 'credit_note' && (
+                          <button type="button" onClick={() => handleCancelBillingDoc(d.document_number)} className="px-2.5 py-1 bg-rose-50 border border-rose-200 text-rose-700 rounded-lg font-bold">
+                            Cancel / CRN
+                          </button>
+                        )}
+                      </div>
                     </div>
                   ))}
               </div>
@@ -1447,6 +1503,7 @@ const AdminDashboardPage = () => {
                 { id: 'general', label: 'Store & Payment Settings' },
                 { id: 'cms', label: 'CMS Banners' },
                 { id: 'reviews', label: 'Reviews Moderation' },
+                { id: 'tickets', label: `Support Tickets (${supportTickets.filter((t) => t.status === 'new').length})` },
                 { id: 'audit', label: 'Admin Audit Logs' },
               ].map((t) => (
                 <button
@@ -1514,12 +1571,15 @@ const AdminDashboardPage = () => {
                 </div>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
                   {banners.map((b) => (
-                    <div key={b.id} className="p-3 border rounded-xl bg-slate-50 flex justify-between items-center">
+                    <div key={b.id} className="p-3 border rounded-xl bg-slate-50 flex justify-between items-center gap-2">
                       <div>
-                        <p className="font-bold">{b.title}</p>
+                        <p className="font-bold">{b.title} {!b.is_active && <span className="text-[10px] text-rose-600">(Inactive)</span>}</p>
                         <p className="text-slate-500">{b.subtitle}</p>
                       </div>
-                      <button type="button" onClick={() => { setEditingBanner(b); setBannerForm(b); setShowBannerModal(true); }} className="p-1.5 text-blue-600"><Edit2 className="w-4 h-4" /></button>
+                      <div className="flex items-center gap-1">
+                        <button type="button" onClick={() => { setEditingBanner(b); setBannerForm(b); setShowBannerModal(true); }} className="p-1.5 text-blue-600" aria-label="Edit banner"><Edit2 className="w-4 h-4" /></button>
+                        <button type="button" onClick={() => handleDeleteBanner(b.id)} className="p-1.5 text-rose-600" aria-label="Delete banner"><Trash2 className="w-4 h-4" /></button>
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -1542,6 +1602,39 @@ const AdminDashboardPage = () => {
                       </div>
                     </div>
                   ))}
+                </div>
+              </div>
+            )}
+
+            {settingsSubTab === 'tickets' && (
+              <div className="bg-white rounded-2xl border p-6 space-y-3">
+                <h2 className="text-sm font-black">Customer Support Tickets ({supportTickets.length})</h2>
+                <div className="space-y-2 text-xs max-h-96 overflow-y-auto">
+                  {supportTickets.length === 0 ? (
+                    <p className="text-slate-400 py-6 text-center">No customer inquiries submitted yet.</p>
+                  ) : (
+                    supportTickets.map((t) => (
+                      <div key={t.id} className="p-3.5 bg-slate-50 rounded-xl border flex flex-wrap justify-between items-start gap-3">
+                        <div className="space-y-1 flex-1 min-w-[220px]">
+                          <p className="font-bold text-slate-900">
+                            <span className="font-mono text-[#B48200] mr-2">{t.ticket_number}</span>
+                            {t.subject}
+                          </p>
+                          <p className="text-slate-600">{t.message}</p>
+                          <p className="text-[11px] text-slate-500">From: {t.name} ({t.email}{t.phone ? ` • ${t.phone}` : ''})</p>
+                        </div>
+                        <select
+                          value={t.status}
+                          onChange={(e) => handleUpdateTicketStatus(t.id, e.target.value)}
+                          className="p-2 border rounded-xl bg-white font-bold"
+                        >
+                          <option value="new">New</option>
+                          <option value="in_progress">In Progress</option>
+                          <option value="resolved">Resolved</option>
+                        </select>
+                      </div>
+                    ))
+                  )}
                 </div>
               </div>
             )}
@@ -1709,6 +1802,44 @@ const AdminDashboardPage = () => {
                 </div>
               </div>
 
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div>
+                  <label className="block font-semibold mb-1">Model Number</label>
+                  <input type="text" value={productForm.model_number} onChange={(e) => setProductForm({ ...productForm, model_number: e.target.value })} className="w-full p-2 border rounded-xl" />
+                </div>
+                <div>
+                  <label className="block font-semibold mb-1">Color</label>
+                  <input type="text" value={productForm.color} onChange={(e) => setProductForm({ ...productForm, color: e.target.value })} className="w-full p-2 border rounded-xl" />
+                </div>
+                <div>
+                  <label className="block font-semibold mb-1">HSN Code</label>
+                  <input type="text" value={productForm.hsn_code} onChange={(e) => setProductForm({ ...productForm, hsn_code: e.target.value })} className="w-full p-2 border rounded-xl font-mono" />
+                </div>
+                <div>
+                  <label className="block font-semibold mb-1">GST %</label>
+                  <input type="number" step="0.01" value={productForm.gst_rate} onChange={(e) => setProductForm({ ...productForm, gst_rate: e.target.value })} className="w-full p-2 border rounded-xl" />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div>
+                  <label className="block font-semibold mb-1">Bluetooth</label>
+                  <input type="text" value={productForm.spec_bluetooth} onChange={(e) => setProductForm({ ...productForm, spec_bluetooth: e.target.value })} className="w-full p-2 border rounded-xl" />
+                </div>
+                <div>
+                  <label className="block font-semibold mb-1">Playtime</label>
+                  <input type="text" value={productForm.spec_playtime} onChange={(e) => setProductForm({ ...productForm, spec_playtime: e.target.value })} className="w-full p-2 border rounded-xl" />
+                </div>
+                <div>
+                  <label className="block font-semibold mb-1">Driver Size</label>
+                  <input type="text" value={productForm.spec_driver} onChange={(e) => setProductForm({ ...productForm, spec_driver: e.target.value })} className="w-full p-2 border rounded-xl" />
+                </div>
+                <div>
+                  <label className="block font-semibold mb-1">Noise Cancellation</label>
+                  <input type="text" value={productForm.spec_anc} onChange={(e) => setProductForm({ ...productForm, spec_anc: e.target.value })} className="w-full p-2 border rounded-xl" />
+                </div>
+              </div>
+
               <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 pt-1">
                 {[
                   ['is_featured', 'Featured'],
@@ -1850,6 +1981,17 @@ const AdminDashboardPage = () => {
               <input type="text" required placeholder="Headline" value={bannerForm.title} onChange={(e) => setBannerForm({ ...bannerForm, title: e.target.value })} className="w-full p-2.5 border rounded-xl" />
               <input type="text" placeholder="Subtitle" value={bannerForm.subtitle} onChange={(e) => setBannerForm({ ...bannerForm, subtitle: e.target.value })} className="w-full p-2.5 border rounded-xl" />
               <input type="url" required placeholder="Image URL" value={bannerForm.image_url} onChange={(e) => setBannerForm({ ...bannerForm, image_url: e.target.value })} className="w-full p-2.5 border rounded-xl" />
+              <div className="grid grid-cols-2 gap-2">
+                <input type="text" placeholder="Button Text" value={bannerForm.button_text || 'Shop Now'} onChange={(e) => setBannerForm({ ...bannerForm, button_text: e.target.value })} className="p-2.5 border rounded-xl" />
+                <input type="text" placeholder="Button Link (/products)" value={bannerForm.button_link || '/products'} onChange={(e) => setBannerForm({ ...bannerForm, button_link: e.target.value })} className="p-2.5 border rounded-xl" />
+              </div>
+              <div className="flex items-center justify-between">
+                <label className="flex items-center gap-2 font-semibold">
+                  <input type="checkbox" checked={bannerForm.is_active !== false} onChange={(e) => setBannerForm({ ...bannerForm, is_active: e.target.checked })} />
+                  <span>Banner Active</span>
+                </label>
+                <input type="number" min="0" placeholder="Order" value={bannerForm.display_order ?? 0} onChange={(e) => setBannerForm({ ...bannerForm, display_order: Number(e.target.value) })} className="w-24 p-2 border rounded-xl" />
+              </div>
               <div className="flex justify-end gap-2">
                 <button type="button" onClick={() => setShowBannerModal(false)} className="px-4 py-2 bg-slate-100 rounded-xl font-bold">Cancel</button>
                 <button type="submit" className="px-4 py-2 bg-[#FFBE00] text-black font-black rounded-xl">Save Banner</button>

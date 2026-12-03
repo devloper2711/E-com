@@ -22,6 +22,7 @@ const ProductListingPage = () => {
   const [categories, setCategories] = useState([]);
   const [brands, setBrands] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [fetchError, setFetchError] = useState('');
   const [mobileFilterOpen, setMobileFilterOpen] = useState(false);
   const [viewMode, setViewMode] = useState('grid');
 
@@ -31,8 +32,12 @@ const ProductListingPage = () => {
   const selectedRating = searchParams.get('rating') || '';
   const selectedDiscount = searchParams.get('discount') || '';
   const inStockOnly = searchParams.get('in_stock') === 'true';
+  const featuredOnly = searchParams.get('featured') === 'true';
   const bestsellerOnly = searchParams.get('bestseller') === 'true';
+  const trendingOnly = searchParams.get('trending') === 'true';
   const newArrivalOnly = searchParams.get('new_arrival') === 'true';
+  const specialOfferOnly = searchParams.get('special_offer') === 'true';
+  const discountedOnly = searchParams.get('discounted_only') === 'true';
   const sortParam = searchParams.get('sort') || 'newest';
   const minPriceParam = searchParams.get('min_price') || '';
   const maxPriceParam = searchParams.get('max_price') || '';
@@ -56,6 +61,7 @@ const ProductListingPage = () => {
   useEffect(() => {
     const fetchFilteredProducts = async () => {
       setLoading(true);
+      setFetchError('');
       try {
         const params = new URLSearchParams(searchParams);
         if (!params.get('page')) {
@@ -73,6 +79,7 @@ const ProductListingPage = () => {
         }
       } catch (err) {
         console.error('Failed to fetch products', err);
+        setFetchError('Unable to load products right now. Please try again.');
       } finally {
         setLoading(false);
       }
@@ -182,7 +189,7 @@ const ProductListingPage = () => {
       </div>
 
       {/* Active Filter Chips */}
-      {(selectedCategory || selectedBrand || selectedRating || selectedDiscount || inStockOnly || bestsellerOnly || newArrivalOnly || minPriceParam || maxPriceParam || searchQuery) && (
+      {(selectedCategory || selectedBrand || selectedRating || selectedDiscount || inStockOnly || featuredOnly || bestsellerOnly || trendingOnly || newArrivalOnly || specialOfferOnly || discountedOnly || minPriceParam || maxPriceParam || searchQuery) && (
         <div className="flex flex-wrap items-center gap-2 pt-4 pb-2">
           <span className="text-xs font-bold text-slate-500 mr-1">Active Filters:</span>
           {searchQuery && (
@@ -219,6 +226,30 @@ const ProductListingPage = () => {
             <span className="bg-slate-900 text-[#FFBE00] text-xs px-2.5 py-1 rounded-lg flex items-center gap-1 font-semibold">
               Best Sellers
               <button type="button" onClick={() => updateFilter('bestseller', '')}><X className="w-3 h-3" /></button>
+            </span>
+          )}
+          {featuredOnly && (
+            <span className="bg-[#FFFBEB] text-[#B48200] text-xs px-2.5 py-1 rounded-lg border border-[#FFBE00]/40 flex items-center gap-1 font-semibold">
+              Featured
+              <button type="button" onClick={() => updateFilter('featured', '')}><X className="w-3 h-3" /></button>
+            </span>
+          )}
+          {trendingOnly && (
+            <span className="bg-purple-50 text-purple-800 text-xs px-2.5 py-1 rounded-lg border border-purple-200 flex items-center gap-1 font-semibold">
+              Trending
+              <button type="button" onClick={() => updateFilter('trending', '')}><X className="w-3 h-3" /></button>
+            </span>
+          )}
+          {specialOfferOnly && (
+            <span className="bg-rose-50 text-rose-800 text-xs px-2.5 py-1 rounded-lg border border-rose-200 flex items-center gap-1 font-semibold">
+              Special Offers
+              <button type="button" onClick={() => updateFilter('special_offer', '')}><X className="w-3 h-3" /></button>
+            </span>
+          )}
+          {discountedOnly && (
+            <span className="bg-amber-50 text-amber-800 text-xs px-2.5 py-1 rounded-lg border border-amber-200 flex items-center gap-1 font-semibold">
+              On Sale
+              <button type="button" onClick={() => updateFilter('discounted_only', '')}><X className="w-3 h-3" /></button>
             </span>
           )}
           {newArrivalOnly && (
@@ -378,12 +409,33 @@ const ProductListingPage = () => {
                 <input type="checkbox" checked={newArrivalOnly} onChange={(e) => updateFilter('new_arrival', e.target.checked ? 'true' : '')} />
                 <span>New Arrivals</span>
               </label>
+              <label className="flex items-center space-x-2 text-xs text-slate-700 cursor-pointer">
+                <input type="checkbox" checked={featuredOnly} onChange={(e) => updateFilter('featured', e.target.checked ? 'true' : '')} />
+                <span>Featured</span>
+              </label>
+              <label className="flex items-center space-x-2 text-xs text-slate-700 cursor-pointer">
+                <input type="checkbox" checked={trendingOnly} onChange={(e) => updateFilter('trending', e.target.checked ? 'true' : '')} />
+                <span>Trending</span>
+              </label>
+              <label className="flex items-center space-x-2 text-xs text-slate-700 cursor-pointer">
+                <input type="checkbox" checked={specialOfferOnly} onChange={(e) => updateFilter('special_offer', e.target.checked ? 'true' : '')} />
+                <span>Special Offers</span>
+              </label>
+              <label className="flex items-center space-x-2 text-xs text-slate-700 cursor-pointer">
+                <input type="checkbox" checked={discountedOnly} onChange={(e) => updateFilter('discounted_only', e.target.checked ? 'true' : '')} />
+                <span>On Sale / Discounted</span>
+              </label>
             </div>
           </div>
         </aside>
 
         {/* Product Results */}
         <div className="lg:col-span-3 space-y-6">
+          {fetchError && (
+            <div role="alert" className="p-4 bg-rose-50 border border-rose-200 text-rose-700 rounded-2xl text-xs font-semibold">
+              {fetchError}
+            </div>
+          )}
           {loading ? (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
               {[...Array(6)].map((_, i) => (

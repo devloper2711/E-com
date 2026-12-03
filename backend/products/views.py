@@ -167,10 +167,13 @@ class ProductDetailView(APIView):
 
     def get(self, request, identifier):
         try:
+            qs = Product.objects.select_related('brand', 'category', 'subcategory').prefetch_related('images', 'specifications', 'variants')
+            if not (request.user and request.user.is_authenticated and request.user.is_staff):
+                qs = qs.filter(is_active=True, status='published')
             if identifier.isdigit():
-                product = Product.objects.select_related('brand', 'category', 'subcategory').prefetch_related('images', 'specifications', 'variants').get(pk=int(identifier))
+                product = qs.get(pk=int(identifier))
             else:
-                product = Product.objects.select_related('brand', 'category', 'subcategory').prefetch_related('images', 'specifications', 'variants').get(slug=identifier)
+                product = qs.get(slug=identifier)
         except Product.DoesNotExist:
             return Response({'error': 'Product not found'}, status=status.HTTP_404_NOT_FOUND)
 

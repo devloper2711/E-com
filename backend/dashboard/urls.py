@@ -10,6 +10,9 @@ from .views import (
     NotificationMarkReadView,
     NewsletterSubscribeView,
     PublicReviewsView,
+    ContactMessageCreateView,
+    AdminContactMessageListView,
+    AdminContactMessageDetailView,
 )
 
 urlpatterns = [
@@ -24,4 +27,7 @@ urlpatterns = [
     path('notifications/<int:pk>/read/', NotificationMarkReadView.as_view(), name='notifications_mark_read'),
     path('newsletter/', NewsletterSubscribeView.as_view(), name='newsletter_subscribe'),
     path('reviews/public/', PublicReviewsView.as_view(), name='public_reviews'),
+    path('contact/', ContactMessageCreateView.as_view(), name='contact_create'),
+    path('admin/contact/', AdminContactMessageListView.as_view(), name='admin_contact_list'),
+    path('admin/contact/<int:pk>/', AdminContactMessageDetailView.as_view(), name='admin_contact_detail'),
 ]

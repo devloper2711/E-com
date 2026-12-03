@@ -19,18 +19,18 @@ class CanManageProducts(permissions.BasePermission):
     def has_permission(self, request, view):
         if not request.user or not request.user.is_authenticated:
             return False
-        if request.method in permissions.SAFE_METHODS:
-            return True
         role = get_user_role(request.user)
+        if request.method in permissions.SAFE_METHODS:
+            return role in ['super_admin', 'product_manager', 'inventory_manager', 'viewer'] or request.user.is_superuser
         return role in ['super_admin', 'product_manager'] or request.user.is_superuser
 
 class CanManageInventory(permissions.BasePermission):
     def has_permission(self, request, view):
         if not request.user or not request.user.is_authenticated:
             return False
-        if request.method in permissions.SAFE_METHODS:
-            return True
         role = get_user_role(request.user)
+        if request.method in permissions.SAFE_METHODS:
+            return role in ['super_admin', 'inventory_manager', 'product_manager', 'viewer'] or request.user.is_superuser
         return role in ['super_admin', 'inventory_manager', 'product_manager'] or request.user.is_superuser
 
 class CanManageOrders(permissions.BasePermission):

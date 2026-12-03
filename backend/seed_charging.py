@@ -74,7 +74,7 @@ def seed_charging_accessories():
             'warranty': '1 Year Samsung India Warranty',
             'stock_quantity': 35,
             'is_featured': True,
-            'image_url': 'https://images.unsplash.com/photo-1622445268462-348574043161?w=600&auto=format&fit=crop&q=80'
+            'image_url': 'https://images.unsplash.com/photo-1583863788434-e58a36330cf0?w=600&auto=format&fit=crop&q=80'
         },
         {
             'name': 'boAt Deuce 300 3-in-1 Braided Fast Charging Cable (1.5m)',
@@ -120,7 +120,7 @@ def seed_charging_accessories():
             'warranty': '1 Year boAt Brand Warranty',
             'stock_quantity': 60,
             'is_trending': True,
-            'image_url': 'https://images.unsplash.com/photo-1609592424360-6b3a270db92f?w=600&auto=format&fit=crop&q=80'
+            'image_url': 'https://images.unsplash.com/photo-1586953208448-b95a79798f07?w=600&auto=format&fit=crop&q=80'
         },
         {
             'name': 'realme 65W GaN Dual-Port SuperDart Fast Charger',

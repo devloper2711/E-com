@@ -50,11 +50,15 @@ export const CartProvider = ({ children }) => {
     fetchCart();
   }, [fetchCart]);
 
-  const addToCart = async (productId, quantity = 1) => {
+  const addToCart = async (productId, quantity = 1, variantId = null) => {
     if (!isAuthenticated) {
       throw new Error('Please login to add products to your cart');
     }
-    const res = await api.post('cart/add/', { product_id: productId, quantity });
+    const payload = { product_id: productId, quantity };
+    if (variantId) {
+      payload.variant_id = variantId;
+    }
+    const res = await api.post('cart/add/', payload);
     await fetchCart();
     return res.data;
   };

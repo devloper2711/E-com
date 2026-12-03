@@ -1,13 +1,27 @@
 import React, { useState } from 'react';
-import { Mail, Phone, MapPin, Clock, Send, CheckCircle2, MessageSquare } from 'lucide-react';
+import { Mail, Phone, MapPin, Send, CheckCircle2, MessageSquare, AlertCircle } from 'lucide-react';
+import api from '../api/axios';
 
 const ContactPage = () => {
   const [form, setForm] = useState({ name: '', email: '', phone: '', subject: 'Order Inquiry', message: '' });
   const [submitted, setSubmitted] = useState(false);
+  const [ticketNumber, setTicketNumber] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
-    setSubmitted(true);
+    setErrorMsg('');
+    setSubmitting(true);
+    try {
+      const res = await api.post('dashboard/contact/', form);
+      setTicketNumber(res.data?.ticket_number || '');
+      setSubmitted(true);
+    } catch (err) {
+      setErrorMsg(err.response?.data?.error || 'Unable to submit your message right now. Please try again.');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -71,11 +85,16 @@ const ContactPage = () => {
             <div className="text-center py-12 space-y-4">
               <CheckCircle2 className="w-16 h-16 text-emerald-500 mx-auto" />
               <h3 className="text-xl font-black text-slate-900">Message Received!</h3>
+              {ticketNumber && (
+                <p className="text-xs font-mono font-bold text-[#B48200] bg-[#FFFBEB] border border-[#FFBE00]/40 inline-block px-3 py-1 rounded-lg">
+                  Ticket #{ticketNumber}
+                </p>
+              )}
               <p className="text-xs text-slate-600 max-w-md mx-auto">
                 Thank you for contacting TechBazaar. A support ticket has been created and our team will get back to you at <strong>{form.email}</strong> shortly.
               </p>
               <button
-                onClick={() => { setSubmitted(false); setForm({ name: '', email: '', phone: '', subject: 'Order Inquiry', message: '' }); }}
+                onClick={() => { setSubmitted(false); setTicketNumber(''); setForm({ name: '', email: '', phone: '', subject: 'Order Inquiry', message: '' }); }}
                 className="px-5 py-2 bg-slate-900 text-white rounded-xl text-xs font-bold"
               >
                 Send Another Message
@@ -87,6 +106,13 @@ const ContactPage = () => {
                 <MessageSquare className="w-4 h-4 text-[#FFBE00]" />
                 <span>Send Us a Direct Message</span>
               </h3>
+
+              {errorMsg && (
+                <div role="alert" className="p-3 bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold rounded-xl flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 flex-shrink-0" />
+                  <span>{errorMsg}</span>
+                </div>
+              )}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
@@ -154,10 +180,11 @@ const ContactPage = () => {
 
               <button
                 type="submit"
-                className="px-6 py-3 bg-[#FFBE00] hover:bg-[#E5A800] text-slate-900 rounded-xl text-xs font-black shadow-md flex items-center gap-2 transition"
+                disabled={submitting}
+                className="px-6 py-3 bg-[#FFBE00] hover:bg-[#E5A800] text-slate-900 rounded-xl text-xs font-black shadow-md flex items-center gap-2 transition disabled:opacity-50"
               >
                 <Send className="w-4 h-4" />
-                <span>Submit Ticket</span>
+                <span>{submitting ? 'Submitting...' : 'Submit Ticket'}</span>
               </button>
             </form>
           )}

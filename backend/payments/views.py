@@ -294,6 +294,26 @@ class RazorpayWebhookView(APIView):
     permission_classes = [permissions.AllowAny]
 
     def post(self, request):
+        setting = WebsiteSetting.objects.first()
+        if not is_online_gateway_configured(setting):
+            return Response(
+                {'error': 'Online payment gateway is not configured on this server.'},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+
+        webhook_secret = (
+            getattr(settings, 'RAZORPAY_WEBHOOK_SECRET', '').strip()
+            or getattr(settings, 'RAZORPAY_KEY_SECRET', '').strip()
+            or (setting.razorpay_key_secret.strip() if setting else '')
+        )
+        received_sig = request.headers.get('X-Razorpay-Signature', '')
+        if not webhook_secret or not received_sig:
+            return Response({'error': 'Missing webhook signature.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        expected_sig = hmac.new(webhook_secret.encode(), request.body, hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(expected_sig, received_sig):
+            return Response({'error': 'Invalid webhook signature.'}, status=status.HTTP_400_BAD_REQUEST)
+
         payload = request.data
         event = payload.get('event')
 

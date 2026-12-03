@@ -253,7 +253,7 @@ const AdminPromotionsSection = ({ products, categories, brands }) => {
               <div>
                 <label className="block font-semibold mb-1">Specific Products (optional)</label>
                 <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto p-2 border rounded-xl bg-slate-50">
-                  {products.slice(0, 40).map((prod) => (
+                  {products.map((prod) => (
                     <button key={prod.id} type="button" onClick={() => toggleMulti('applicable_products', prod.id)} className={`px-2 py-1 rounded-lg font-bold ${form.applicable_products.includes(prod.id) ? 'bg-slate-900 text-[#FFBE00]' : 'bg-white border text-slate-600'}`}>
                       {prod.name}
                     </button>

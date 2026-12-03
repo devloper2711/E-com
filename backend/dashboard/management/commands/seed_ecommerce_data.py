@@ -80,9 +80,9 @@ class Command(BaseCommand):
         setting.contact_phone = '+91 80 4912 7000'
         setting.business_address = 'TechBazaar Towers, 4th Cross, Koramangala 5th Block, Bengaluru, Karnataka 560095'
         setting.store_state = 'Karnataka'
-        setting.razorpay_key_id = 'rzp_test_techbazaar'
-        setting.razorpay_key_secret = 'sec_test_techbazaar'
-        setting.razorpay_enabled = True
+        setting.razorpay_key_id = ''
+        setting.razorpay_key_secret = ''
+        setting.razorpay_enabled = False
         setting.shiprocket_enabled = True
         setting.shipping_partner_name = 'BlueDart Express & Delhivery'
         setting.currency_symbol = '₹'
@@ -514,7 +514,7 @@ class Command(BaseCommand):
                 'warranty': '1 Year Samsung India Warranty',
                 'stock_quantity': 35,
                 'is_featured': True,
-                'image_url': 'https://images.unsplash.com/photo-1622445268462-348574043161?w=600&auto=format&fit=crop&q=80',
+                'image_url': 'https://images.unsplash.com/photo-1583863788434-e58a36330cf0?w=600&auto=format&fit=crop&q=80',
                 'specs': [
                     ('Max Wattage', '45W Super Fast Charging 2.0'),
                     ('Cable Spec', '1.8m 5A USB-C E-Mark Braided'),
@@ -542,7 +542,7 @@ class Command(BaseCommand):
                 'warranty': '6 Months Samsung Warranty',
                 'stock_quantity': 60,
                 'is_bestseller': True,
-                'image_url': 'https://images.unsplash.com/photo-1622445268462-348574043161?w=600&auto=format&fit=crop&q=80',
+                'image_url': 'https://images.unsplash.com/photo-1583863788434-e58a36330cf0?w=600&auto=format&fit=crop&q=80',
                 'specs': [
                     ('Max Output', '25W PD 3.0 PPS'),
                     ('Connector', 'Type-C Reversible Port'),
@@ -569,7 +569,7 @@ class Command(BaseCommand):
                 'warranty': '1 Year Samsung India Warranty',
                 'stock_quantity': 25,
                 'is_featured': True,
-                'image_url': 'https://images.unsplash.com/photo-1622445268462-348574043161?w=600&auto=format&fit=crop&q=80',
+                'image_url': 'https://images.unsplash.com/photo-1583863788434-e58a36330cf0?w=600&auto=format&fit=crop&q=80',
                 'specs': [
                     ('Wireless Wattage', '15W Fast Qi Induction'),
                     ('Cooling', 'Built-in active cooling fan system'),
@@ -627,7 +627,7 @@ class Command(BaseCommand):
                 'stock_quantity': 55,
                 'is_featured': True,
                 'is_bestseller': True,
-                'image_url': 'https://images.unsplash.com/photo-1609592807906-8152e0081024?w=600&auto=format&fit=crop&q=80',
+                'image_url': 'https://images.unsplash.com/photo-1586953208448-b95a79798f07?w=600&auto=format&fit=crop&q=80',
                 'specs': [
                     ('Capacity', '10000 mAh Li-Polymer'),
                     ('Fast Charge Output', '22.5W Max Power Delivery'),
@@ -655,7 +655,7 @@ class Command(BaseCommand):
                 'warranty': '1 Year boAt Warranty',
                 'stock_quantity': 40,
                 'is_bestseller': True,
-                'image_url': 'https://images.unsplash.com/photo-1609592807906-8152e0081024?w=600&auto=format&fit=crop&q=80',
+                'image_url': 'https://images.unsplash.com/photo-1586953208448-b95a79798f07?w=600&auto=format&fit=crop&q=80',
                 'specs': [
                     ('Capacity', '20000 mAh High-Density Li-Po'),
                     ('Max Output', '22.5W QC 3.0 & PD Fast Output'),
@@ -683,7 +683,7 @@ class Command(BaseCommand):
                 'warranty': '1 Year realme India Warranty',
                 'stock_quantity': 32,
                 'is_featured': True,
-                'image_url': 'https://images.unsplash.com/photo-1609592807906-8152e0081024?w=600&auto=format&fit=crop&q=80',
+                'image_url': 'https://images.unsplash.com/photo-1586953208448-b95a79798f07?w=600&auto=format&fit=crop&q=80',
                 'specs': [
                     ('Charging Protocol', '30W Dart, VOOC, PD 3.0, QC'),
                     ('Battery Capacity', '10000 mAh Dual 3.7V Cells'),
@@ -710,7 +710,7 @@ class Command(BaseCommand):
                 'warranty': '1 Year Noise Warranty',
                 'stock_quantity': 45,
                 'is_trending': True,
-                'image_url': 'https://images.unsplash.com/photo-1609592807906-8152e0081024?w=600&auto=format&fit=crop&q=80',
+                'image_url': 'https://images.unsplash.com/photo-1586953208448-b95a79798f07?w=600&auto=format&fit=crop&q=80',
                 'specs': [
                     ('Output Specs', '20W PD Type-C + 18W QC USB-A'),
                     ('Housing', 'Anodized Aluminum Alloy'),
@@ -899,7 +899,7 @@ class Command(BaseCommand):
         gallery_bank = {
             'tws-earbuds': [
                 ('https://images.unsplash.com/photo-1606220588913-b3aacb4d2f46?w=600&auto=format&fit=crop&q=80', 'Charging Case Open View'),
-                ('https://images.unsplash.com/photo-1572569511254-d8f925fe2cbf?w=600&auto=format&fit=crop&q=80', 'In-Ear Ergonomic Fit View'),
+                ('https://images.unsplash.com/photo-1600294037681-c80b4cb5b434?w=600&auto=format&fit=crop&q=80', 'In-Ear Ergonomic Fit View'),
             ],
             'bluetooth-neckbands': [
                 ('https://images.unsplash.com/photo-1599669454699-248893623440?w=600&auto=format&fit=crop&q=80', 'Magnetic Clasp Detail View'),
@@ -915,7 +915,7 @@ class Command(BaseCommand):
             ],
             'charging-accessories': [
                 ('https://images.unsplash.com/photo-1585338107529-13afc5f02586?w=600&auto=format&fit=crop&q=80', 'Precision Connector & Cable Relief'),
-                ('https://images.unsplash.com/photo-1622445268462-348574043161?w=600&auto=format&fit=crop&q=80', 'Dual Port Output & Safety IC View'),
+                ('https://images.unsplash.com/photo-1583863788434-e58a36330cf0?w=600&auto=format&fit=crop&q=80', 'Dual Port Output & Safety IC View'),
             ],
             'audio-accessories': [
                 ('https://images.unsplash.com/photo-1546435770-a3e426bf472b?w=600&auto=format&fit=crop&q=80', 'Internal Mesh & Accessory Storage'),

@@ -151,7 +151,7 @@ def seed():
     # High-quality realistic image pools
     tws_imgs = [
         "https://images.unsplash.com/photo-1590658268037-6bf12165a8df?w=600&auto=format&fit=crop&q=80",
-        "https://images.unsplash.com/photo-1572569511254-d8f925fe2cbf?w=600&auto=format&fit=crop&q=80",
+        "https://images.unsplash.com/photo-1600294037681-c80b4cb5b434?w=600&auto=format&fit=crop&q=80",
         "https://images.unsplash.com/photo-1606220588913-b3aacb4d2f46?w=600&auto=format&fit=crop&q=80",
         "https://images.unsplash.com/photo-1631867675167-90a456a90863?w=600&auto=format&fit=crop&q=80",
         "https://images.unsplash.com/photo-1600294037681-c80b4cb5b434?w=600&auto=format&fit=crop&q=80",
