@@ -1,19 +1,22 @@
 import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
-import { Award, ArrowRight } from 'lucide-react';
-import api, { resolveMediaUrl } from '../api/axios';
+import { ArrowRight, AlertCircle } from 'lucide-react';
+import api, { resolveMediaUrl, toArray } from '../api/axios';
 
 const BrandsPage = () => {
   const [brands, setBrands] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [fetchError, setFetchError] = useState('');
 
   useEffect(() => {
     const fetchBrands = async () => {
       try {
+        setFetchError('');
         const res = await api.get('brands/');
-        setBrands(res.data.results || res.data || []);
-      } catch (err) {
-        console.error('Failed to load brands', err);
+        setBrands(toArray(res.data));
+      } catch {
+        setBrands([]);
+        setFetchError('Unable to load brands because the backend API is not connected yet.');
       } finally {
         setLoading(false);
       }
@@ -32,6 +35,13 @@ const BrandsPage = () => {
           Browse genuine electronic and audio products from leading global audio engineers and smart tech makers.
         </p>
       </div>
+
+      {fetchError && (
+        <div role="alert" className="p-4 bg-amber-50 border border-amber-300 text-amber-900 rounded-2xl text-xs font-semibold flex items-center gap-2">
+          <AlertCircle className="w-4 h-4 text-amber-700 flex-shrink-0" aria-hidden="true" />
+          <span>{fetchError}</span>
+        </div>
+      )}
 
       {loading ? (
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-6">

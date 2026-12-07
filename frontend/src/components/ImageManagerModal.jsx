@@ -61,7 +61,7 @@ const ImageManagerModal = ({ product, isOpen, onClose, onImagesUpdated }) => {
     try {
       await api.put(`products/admin/${product.id}/images/${imgId}/`, { is_primary: true });
       if (onImagesUpdated) onImagesUpdated();
-    } catch (err) {
+    } catch {
       alert('Failed to set primary image');
     }
   };

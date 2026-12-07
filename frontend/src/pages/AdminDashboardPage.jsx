@@ -36,7 +36,7 @@ import {
   Star,
   Layers
 } from 'lucide-react';
-import api, { resolveMediaUrl } from '../api/axios';
+import api, { resolveMediaUrl, toArray } from '../api/axios';
 import { useAuth } from '../context/AuthContext';
 import ImageManagerModal from '../components/ImageManagerModal';
 import AdminOrdersSection from '../components/admin/AdminOrdersSection';
@@ -225,9 +225,9 @@ const AdminDashboardPage = () => {
         api.get('brands/'),
         api.get('categories/'),
       ]);
-      setProducts(pRes.data || []);
-      setBrands(bRes.data.results || bRes.data || []);
-      setCategories(cRes.data.results || cRes.data || []);
+      setProducts(toArray(pRes.data));
+      setBrands(toArray(bRes.data));
+      setCategories(toArray(cRes.data));
     } catch (err) {
       console.error(err);
     }
@@ -975,10 +975,16 @@ const AdminDashboardPage = () => {
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {products
-                    .filter((p) =>
-                      p.name.toLowerCase().includes(productSearch.toLowerCase()) ||
-                      p.sku.toLowerCase().includes(productSearch.toLowerCase())
-                    )
+                    .filter((p) => {
+                      const q = productSearch.toLowerCase();
+                      return (
+                        !q ||
+                        p.name?.toLowerCase().includes(q) ||
+                        p.sku?.toLowerCase().includes(q) ||
+                        p.brand?.name?.toLowerCase().includes(q) ||
+                        p.barcode?.toLowerCase().includes(q)
+                      );
+                    })
                     .map((p) => (
                       <tr key={p.id} className="hover:bg-slate-50">
                         <td className="p-3 flex items-center gap-3">

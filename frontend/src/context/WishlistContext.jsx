@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
-import api from '../api/axios';
+import api, { toArray } from '../api/axios';
 import { useAuth } from './AuthContext';
 
 const WishlistContext = createContext();
@@ -17,9 +17,9 @@ export const WishlistProvider = ({ children }) => {
     setLoading(true);
     try {
       const res = await api.get('wishlist/');
-      setWishlistItems(res.data.items || []);
-    } catch (err) {
-      console.error('Failed to load wishlist', err);
+      setWishlistItems(toArray(res.data?.items));
+    } catch {
+      setWishlistItems([]);
     } finally {
       setLoading(false);
     }

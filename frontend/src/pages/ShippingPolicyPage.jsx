@@ -1,5 +1,5 @@
 import React from 'react';
-import { Truck, Clock, ShieldCheck, MapPin } from 'lucide-react';
+import { Truck, Clock, ShieldCheck } from 'lucide-react';
 
 const ShippingPolicyPage = () => {
   return (

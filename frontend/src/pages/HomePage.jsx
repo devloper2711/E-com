@@ -14,9 +14,10 @@ import {
   Activity,
   Cable,
   Clock,
-  Percent
+  Percent,
+  AlertCircle
 } from 'lucide-react';
-import api, { resolveMediaUrl } from '../api/axios';
+import api, { resolveMediaUrl, toArray, API_BASE_URL } from '../api/axios';
 import { useAuth } from '../context/AuthContext';
 import ProductCard from '../components/ProductCard';
 
@@ -36,11 +37,13 @@ const HomePage = () => {
   const [publicReviews, setPublicReviews] = useState([]);
   const [activeBannerIdx, setActiveBannerIdx] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [backendUnavailable, setBackendUnavailable] = useState(false);
 
   useEffect(() => {
     const fetchHomeData = async () => {
       try {
         setLoading(true);
+        setBackendUnavailable(false);
         const [
           featRes, bestRes, trendRes, newRes, specRes, discRes,
           catRes, brandRes, bannerRes, promoRes, revRes
@@ -58,20 +61,20 @@ const HomePage = () => {
           api.get('dashboard/reviews/public/').catch(() => ({ data: [] })),
         ]);
 
-        const sliceList = (res, n) => (res.data.results || res.data || []).slice(0, n);
+        const sliceList = (res, n) => toArray(res.data).slice(0, n);
         setFeatured(sliceList(featRes, 4));
         setBestsellers(sliceList(bestRes, 8));
         setTrending(sliceList(trendRes, 4));
         setNewArrivals(sliceList(newRes, 4));
         setSpecialOffers(sliceList(specRes, 4));
         setDiscounted(sliceList(discRes, 4));
-        setCategories(catRes.data.results || catRes.data || []);
-        setBrands(brandRes.data.results || brandRes.data || []);
-        setBanners(bannerRes.data.results || bannerRes.data || []);
-        setActivePromos(promoRes.data || []);
-        setPublicReviews(revRes.data || []);
-      } catch (err) {
-        console.error('Failed to load home data', err);
+        setCategories(toArray(catRes.data));
+        setBrands(toArray(brandRes.data));
+        setBanners(toArray(bannerRes.data));
+        setActivePromos(toArray(promoRes.data));
+        setPublicReviews(toArray(revRes.data));
+      } catch {
+        setBackendUnavailable(true);
       } finally {
         setLoading(false);
       }
@@ -81,14 +84,13 @@ const HomePage = () => {
   }, []);
 
   useEffect(() => {
-    if (!isAuthenticated) {
-      setRecentlyViewed([]);
-      return;
-    }
+    if (!isAuthenticated) return;
     api.get('accounts/recently-viewed/')
-      .then((res) => setRecentlyViewed((res.data || []).slice(0, 4)))
+      .then((res) => setRecentlyViewed(toArray(res.data).slice(0, 4)))
       .catch(() => {});
   }, [isAuthenticated]);
+
+  const visibleRecentlyViewed = isAuthenticated ? recentlyViewed : [];
 
   const getCategoryIcon = (slug) => {
     switch (slug) {
@@ -178,6 +180,21 @@ const HomePage = () => {
           </div>
         </div>
       </section>
+
+      {/* Backend status banner when backend API is not deployed yet */}
+      {backendUnavailable && !loading && (
+        <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div role="status" className="bg-amber-50 border border-amber-300 text-amber-950 rounded-2xl p-4 sm:p-5 flex items-start gap-3 shadow-sm">
+            <AlertCircle className="w-5 h-5 text-amber-700 flex-shrink-0 mt-0.5" aria-hidden="true" />
+            <div className="text-xs space-y-1">
+              <p className="font-black text-sm">Live Backend Connection Pending</p>
+              <p className="text-amber-900 leading-relaxed">
+                This frontend is configured for <code className="font-mono bg-amber-100 px-1.5 py-0.5 rounded">{API_BASE_URL}</code>. Live product catalog, authentication, cart, and order features will become active once the Django backend is deployed and connected.
+              </p>
+            </div>
+          </div>
+        </section>
+      )}
 
       {/* Active Sales & Promotions Strip (from DB) */}
       {activePromos.length > 0 && (
@@ -437,7 +454,7 @@ const HomePage = () => {
       )}
 
       {/* 10. Recently Viewed Products (Persistent from PostgreSQL) */}
-      {recentlyViewed.length > 0 && (
+      {visibleRecentlyViewed.length > 0 && (
         <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="flex items-center justify-between mb-6">
             <div className="flex items-center space-x-2">
@@ -451,7 +468,7 @@ const HomePage = () => {
             </div>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
-            {recentlyViewed.map((prod) => (
+            {visibleRecentlyViewed.map((prod) => (
               <ProductCard key={`rv-${prod.id}`} product={prod} />
             ))}
           </div>

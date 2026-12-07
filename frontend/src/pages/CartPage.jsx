@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 import { useCart } from '../context/CartContext';
 import { useAuth } from '../context/AuthContext';
-import api, { resolveMediaUrl } from '../api/axios';
+import api, { resolveMediaUrl, toArray } from '../api/axios';
 
 const CartPage = () => {
   const {
@@ -41,7 +41,7 @@ const CartPage = () => {
   useEffect(() => {
     if (!isAuthenticated) return;
     api.get('coupons/available/')
-      .then((res) => setAvailableCoupons(res.data || []))
+      .then((res) => setAvailableCoupons(toArray(res.data)))
       .catch(() => setAvailableCoupons([]));
   }, [isAuthenticated]);
 

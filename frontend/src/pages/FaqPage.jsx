@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ChevronDown, HelpCircle, ShieldCheck, Truck, CreditCard, RotateCcw } from 'lucide-react';
+import { ChevronDown } from 'lucide-react';
 
 const FaqPage = () => {
   const [openIndex, setOpenIndex] = useState(0);

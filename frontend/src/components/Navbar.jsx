@@ -17,7 +17,7 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { useCart } from '../context/CartContext';
 import { useWishlist } from '../context/WishlistContext';
-import api, { resolveMediaUrl } from '../api/axios';
+import api, { resolveMediaUrl, toArray } from '../api/axios';
 
 const Navbar = () => {
   const { user, isAuthenticated, isAdmin, logout } = useAuth();
@@ -45,8 +45,7 @@ const Navbar = () => {
     const loadCategories = async () => {
       try {
         const res = await api.get('categories/');
-        const list = res.data.results || res.data || [];
-        setNavCategories(list.filter((c) => !c.parent));
+        setNavCategories(toArray(res.data).filter((c) => !c.parent));
       } catch {
         setNavCategories([]);
       }
@@ -55,16 +54,12 @@ const Navbar = () => {
   }, []);
 
   useEffect(() => {
-    if (!isAuthenticated) {
-      setNotifications([]);
-      setUnreadCount(0);
-      return;
-    }
+    if (!isAuthenticated) return;
     const fetchNotifs = async () => {
       try {
         const res = await api.get('dashboard/notifications/');
-        setNotifications(res.data.notifications || []);
-        setUnreadCount(res.data.unread_count || 0);
+        setNotifications(toArray(res.data?.notifications));
+        setUnreadCount(Number(res.data?.unread_count || 0));
       } catch {
         // silent fail
       }
@@ -74,14 +69,15 @@ const Navbar = () => {
 
   useEffect(() => {
     const trimmed = searchQuery.trim();
-    if (trimmed.length < 2) {
-      setSuggestions({ products: [], categories: [], brands: [] });
-      return;
-    }
+    if (trimmed.length < 2) return;
     const timer = setTimeout(async () => {
       try {
         const res = await api.get(`products/suggestions/?q=${encodeURIComponent(trimmed)}`);
-        setSuggestions(res.data);
+        setSuggestions({
+          products: toArray(res.data?.products),
+          categories: toArray(res.data?.categories),
+          brands: toArray(res.data?.brands),
+        });
         setShowSuggestions(true);
       } catch {
         setSuggestions({ products: [], categories: [], brands: [] });
@@ -89,6 +85,12 @@ const Navbar = () => {
     }, 250);
     return () => clearTimeout(timer);
   }, [searchQuery]);
+
+  const activeNotifications = isAuthenticated ? notifications : [];
+  const activeUnreadCount = isAuthenticated ? unreadCount : 0;
+  const activeSuggestions = searchQuery.trim().length >= 2
+    ? suggestions
+    : { products: [], categories: [], brands: [] };
 
   useEffect(() => {
     const handleClickOutside = (e) => {
@@ -132,9 +134,9 @@ const Navbar = () => {
       ];
 
   const hasAnySuggestion =
-    suggestions.products.length > 0 ||
-    suggestions.categories.length > 0 ||
-    suggestions.brands.length > 0;
+    activeSuggestions.products.length > 0 ||
+    activeSuggestions.categories.length > 0 ||
+    activeSuggestions.brands.length > 0;
 
   return (
     <header className="sticky top-0 z-40 bg-white shadow-sm">
@@ -219,10 +221,10 @@ const Navbar = () => {
             {/* Suggestions Dropdown */}
             {showSuggestions && hasAnySuggestion && (
               <div className="absolute left-0 right-0 mt-1.5 bg-white border border-slate-200 rounded-2xl shadow-2xl z-50 overflow-hidden divide-y divide-slate-100">
-                {suggestions.products.length > 0 && (
+                {activeSuggestions.products.length > 0 && (
                   <div className="p-2">
                     <p className="px-3 py-1 text-[10px] font-black uppercase tracking-wider text-slate-400">Products</p>
-                    {suggestions.products.map((p) => (
+                    {activeSuggestions.products.map((p) => (
                       <Link
                         key={p.id}
                         to={`/product/${p.slug || p.id}`}
@@ -243,9 +245,9 @@ const Navbar = () => {
                     ))}
                   </div>
                 )}
-                {(suggestions.categories.length > 0 || suggestions.brands.length > 0) && (
+                {(activeSuggestions.categories.length > 0 || activeSuggestions.brands.length > 0) && (
                   <div className="p-3 bg-slate-50 flex flex-wrap gap-2">
-                    {suggestions.categories.map((c) => (
+                    {activeSuggestions.categories.map((c) => (
                       <Link
                         key={`cat-${c.id}`}
                         to={`/products?category=${c.slug}`}
@@ -255,7 +257,7 @@ const Navbar = () => {
                         Category: {c.name}
                       </Link>
                     ))}
-                    {suggestions.brands.map((b) => (
+                    {activeSuggestions.brands.map((b) => (
                       <Link
                         key={`brand-${b.id}`}
                         to={`/products?brand=${b.slug}`}
@@ -284,9 +286,9 @@ const Navbar = () => {
                   aria-expanded={notifOpen}
                 >
                   <Bell className="w-5 h-5" aria-hidden="true" />
-                  {unreadCount > 0 && (
+                  {activeUnreadCount > 0 && (
                     <span className="absolute top-0 right-0 bg-blue-600 text-white text-[10px] font-bold rounded-full h-4 min-w-4 px-1 flex items-center justify-center shadow">
-                      {unreadCount}
+                      {activeUnreadCount}
                     </span>
                   )}
                   <span className="text-[11px] font-medium hidden sm:block">Alerts</span>
@@ -295,17 +297,17 @@ const Navbar = () => {
                   <div className="absolute right-0 mt-2 w-80 bg-white rounded-2xl shadow-2xl border border-slate-200 z-50 overflow-hidden">
                     <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between bg-slate-50">
                       <span className="text-xs font-black text-slate-900">Notifications</span>
-                      {unreadCount > 0 && (
+                      {activeUnreadCount > 0 && (
                         <button type="button" onClick={handleMarkAllRead} className="text-[11px] font-bold text-[#B48200] hover:underline">
                           Mark all read
                         </button>
                       )}
                     </div>
                     <div className="max-h-72 overflow-y-auto divide-y divide-slate-100">
-                      {notifications.length === 0 ? (
+                      {activeNotifications.length === 0 ? (
                         <p className="p-4 text-xs text-slate-500 text-center">No notifications yet.</p>
                       ) : (
-                        notifications.slice(0, 8).map((n) => (
+                        activeNotifications.slice(0, 8).map((n) => (
                           <Link
                             key={n.id}
                             to={n.related_url || '/orders'}

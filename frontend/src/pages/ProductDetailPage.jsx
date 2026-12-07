@@ -17,7 +17,7 @@ import {
   Edit2,
   Trash2
 } from 'lucide-react';
-import api, { resolveMediaUrl } from '../api/axios';
+import api, { resolveMediaUrl, toArray } from '../api/axios';
 import { useCart } from '../context/CartContext';
 import { useWishlist } from '../context/WishlistContext';
 import { useAuth } from '../context/AuthContext';
@@ -59,6 +59,23 @@ const ProductDetailPage = () => {
   const [pincodeResult, setPincodeResult] = useState(null);
 
   useEffect(() => {
+    const dialog = zoomDialogRef.current;
+    if (!dialog || 'closedBy' in HTMLDialogElement.prototype) return;
+    const handleClick = (event) => {
+      if (event.target !== dialog) return;
+      const rect = dialog.getBoundingClientRect();
+      const inside =
+        rect.top <= event.clientY &&
+        event.clientY <= rect.top + rect.height &&
+        rect.left <= event.clientX &&
+        event.clientX <= rect.left + rect.width;
+      if (!inside) dialog.close();
+    };
+    dialog.addEventListener('click', handleClick);
+    return () => dialog.removeEventListener('click', handleClick);
+  }, []);
+
+  useEffect(() => {
     const fetchDetail = async () => {
       setLoading(true);
       setCartFeedback('');
@@ -74,14 +91,14 @@ const ProductDetailPage = () => {
         }
 
         api.get(`reviews/product/${res.data.id}/`)
-          .then((revRes) => setReviews(revRes.data || []))
+          .then((revRes) => setReviews(toArray(revRes.data)))
           .catch(() => setReviews([]));
 
         if (isAuthenticated) {
           api.post('accounts/recently-viewed/', { product_id: res.data.id }).catch(() => {});
         }
-      } catch (err) {
-        console.error('Failed to load product detail', err);
+      } catch {
+        setProduct(null);
       } finally {
         setLoading(false);
       }

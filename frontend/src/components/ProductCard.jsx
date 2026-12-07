@@ -1,10 +1,106 @@
-import React, { useState, useRef, useId } from 'react';
+import React, { useState, useRef, useId, useEffect } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { Heart, Star, ShoppingCart, Check, AlertCircle, Eye, X, ShieldCheck } from 'lucide-react';
 import { useCart } from '../context/CartContext';
 import { useWishlist } from '../context/WishlistContext';
 import { useAuth } from '../context/AuthContext';
 import { resolveMediaUrl } from '../api/axios';
+
+const QuickViewDialog = ({
+  dialogRef,
+  titleId,
+  product,
+  primaryImg,
+  sellingPrice,
+  originalPrice,
+  discountPct,
+  adding,
+  added,
+  onAddToCart,
+  onClose,
+}) => (
+  <dialog
+    ref={dialogRef}
+    aria-labelledby={titleId}
+    closedby="any"
+    className="rounded-3xl max-w-2xl w-full p-0 border border-slate-200 shadow-2xl bg-white"
+  >
+    <div className="p-6 sm:p-7 space-y-5">
+      <div className="flex items-start justify-between gap-4 pb-3 border-b border-slate-100">
+        <div>
+          <span className="text-[11px] font-black uppercase tracking-wider text-[#B48200]">
+            {product.brand?.name} • {product.category?.name}
+          </span>
+          <h1 id={titleId} className="text-lg font-black text-slate-900 mt-0.5">{product.name}</h1>
+        </div>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Close quick view"
+          className="p-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700"
+        >
+          <X className="w-4 h-4" />
+        </button>
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 items-center">
+        <div className="aspect-square bg-slate-50 rounded-2xl p-5 flex items-center justify-center border border-slate-100">
+          <img src={primaryImg} alt={product.name} className="w-full h-full object-contain" />
+        </div>
+        <div className="space-y-3">
+          <div className="flex items-center gap-2">
+            <span className="inline-flex items-center bg-[#FFFBEB] text-[#B48200] px-2 py-0.5 rounded-md text-xs font-bold border border-[#FFBE00]/30">
+              {parseFloat(product.rating || 4.5).toFixed(1)} <Star className="w-3 h-3 ml-1 fill-[#FFBE00] text-[#FFBE00]" />
+            </span>
+            <span className="text-xs text-slate-500">({product.review_count || 0} reviews)</span>
+          </div>
+
+          <div className="flex items-baseline gap-2.5">
+            <span className="text-2xl font-black text-slate-900">₹{sellingPrice.toLocaleString('en-IN')}</span>
+            {discountPct > 0 && (
+              <>
+                <span className="text-sm text-slate-400 line-through">₹{originalPrice.toLocaleString('en-IN')}</span>
+                <span className="text-xs font-black text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded">{discountPct}% OFF</span>
+              </>
+            )}
+          </div>
+
+          {product.active_promotion && (
+            <div className="text-[11px] font-bold bg-rose-50 text-rose-700 border border-rose-200 px-2.5 py-1 rounded-lg">
+              Sale: {product.active_promotion.name} ({product.active_promotion.discount_percentage}% OFF)
+            </div>
+          )}
+
+          <p className="text-xs text-slate-600">
+            SKU: <span className="font-mono font-semibold">{product.sku}</span> • {product.warranty}
+          </p>
+          <p className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+            <ShieldCheck className="w-4 h-4 text-emerald-600" />
+            {product.stock_quantity > 0 ? `In Stock (${product.stock_quantity} available)` : 'Currently Out of Stock'}
+          </p>
+
+          <div className="flex gap-2 pt-2">
+            <button
+              type="button"
+              onClick={onAddToCart}
+              disabled={product.stock_quantity <= 0 || adding}
+              className="flex-1 py-2.5 px-4 rounded-xl bg-[#FFBE00] hover:bg-[#E5A800] text-[#0B0B0C] text-xs font-black disabled:opacity-50"
+            >
+              {added ? 'Added to Cart!' : adding ? 'Adding...' : 'Add to Cart'}
+            </button>
+            <Link
+              to={`/product/${product.slug || product.id}`}
+              onClick={onClose}
+              className="py-2.5 px-4 rounded-xl bg-slate-900 hover:bg-black text-white text-xs font-bold"
+            >
+              Full Details
+            </Link>
+          </div>
+        </div>
+      </div>
+    </div>
+  </dialog>
+);
 
 const ProductCard = ({ product, viewMode = 'grid' }) => {
   const { addToCart } = useCart();
@@ -18,6 +114,23 @@ const ProductCard = ({ product, viewMode = 'grid' }) => {
   const [adding, setAdding] = useState(false);
   const [added, setAdded] = useState(false);
   const [feedbackMsg, setFeedbackMsg] = useState('');
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog || 'closedBy' in HTMLDialogElement.prototype) return;
+    const handleClick = (event) => {
+      if (event.target !== dialog) return;
+      const rect = dialog.getBoundingClientRect();
+      const inside =
+        rect.top <= event.clientY &&
+        event.clientY <= rect.top + rect.height &&
+        rect.left <= event.clientX &&
+        event.clientX <= rect.left + rect.width;
+      if (!inside) dialog.close();
+    };
+    dialog.addEventListener('click', handleClick);
+    return () => dialog.removeEventListener('click', handleClick);
+  }, []);
 
   const isFavorited = isInWishlist(product.id);
   const rawImg = product.primary_image || product.images?.[0]?.url || product.images?.[0]?.image_url;
@@ -74,90 +187,6 @@ const ProductCard = ({ product, viewMode = 'grid' }) => {
   const closeQuickView = () => {
     dialogRef.current?.close();
   };
-
-  const QuickViewDialog = () => (
-    <dialog
-      ref={dialogRef}
-      aria-labelledby={titleId}
-      closedby="any"
-      className="rounded-3xl max-w-2xl w-full p-0 border border-slate-200 shadow-2xl bg-white"
-    >
-      <div className="p-6 sm:p-7 space-y-5">
-        <div className="flex items-start justify-between gap-4 pb-3 border-b border-slate-100">
-          <div>
-            <span className="text-[11px] font-black uppercase tracking-wider text-[#B48200]">
-              {product.brand?.name} • {product.category?.name}
-            </span>
-            <h1 id={titleId} className="text-lg font-black text-slate-900 mt-0.5">{product.name}</h1>
-          </div>
-          <button
-            type="button"
-            onClick={closeQuickView}
-            aria-label="Close quick view"
-            className="p-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 items-center">
-          <div className="aspect-square bg-slate-50 rounded-2xl p-5 flex items-center justify-center border border-slate-100">
-            <img src={primaryImg} alt={product.name} className="w-full h-full object-contain" />
-          </div>
-          <div className="space-y-3">
-            <div className="flex items-center gap-2">
-              <span className="inline-flex items-center bg-[#FFFBEB] text-[#B48200] px-2 py-0.5 rounded-md text-xs font-bold border border-[#FFBE00]/30">
-                {parseFloat(product.rating || 4.5).toFixed(1)} <Star className="w-3 h-3 ml-1 fill-[#FFBE00] text-[#FFBE00]" />
-              </span>
-              <span className="text-xs text-slate-500">({product.review_count || 0} reviews)</span>
-            </div>
-
-            <div className="flex items-baseline gap-2.5">
-              <span className="text-2xl font-black text-slate-900">₹{sellingPrice.toLocaleString('en-IN')}</span>
-              {discountPct > 0 && (
-                <>
-                  <span className="text-sm text-slate-400 line-through">₹{originalPrice.toLocaleString('en-IN')}</span>
-                  <span className="text-xs font-black text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded">{discountPct}% OFF</span>
-                </>
-              )}
-            </div>
-
-            {product.active_promotion && (
-              <div className="text-[11px] font-bold bg-rose-50 text-rose-700 border border-rose-200 px-2.5 py-1 rounded-lg">
-                Sale: {product.active_promotion.name} ({product.active_promotion.discount_percentage}% OFF)
-              </div>
-            )}
-
-            <p className="text-xs text-slate-600">
-              SKU: <span className="font-mono font-semibold">{product.sku}</span> • {product.warranty}
-            </p>
-            <p className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
-              <ShieldCheck className="w-4 h-4 text-emerald-600" />
-              {product.stock_quantity > 0 ? `In Stock (${product.stock_quantity} available)` : 'Currently Out of Stock'}
-            </p>
-
-            <div className="flex gap-2 pt-2">
-              <button
-                type="button"
-                onClick={handleAddToCart}
-                disabled={product.stock_quantity <= 0 || adding}
-                className="flex-1 py-2.5 px-4 rounded-xl bg-[#FFBE00] hover:bg-[#E5A800] text-[#0B0B0C] text-xs font-black disabled:opacity-50"
-              >
-                {added ? 'Added to Cart!' : adding ? 'Adding...' : 'Add to Cart'}
-              </button>
-              <Link
-                to={`/product/${product.slug || product.id}`}
-                onClick={closeQuickView}
-                className="py-2.5 px-4 rounded-xl bg-slate-900 hover:bg-black text-white text-xs font-bold"
-              >
-                Full Details
-              </Link>
-            </div>
-          </div>
-        </div>
-      </div>
-    </dialog>
-  );
 
   if (viewMode === 'list') {
     return (
@@ -223,7 +252,19 @@ const ProductCard = ({ product, viewMode = 'grid' }) => {
             </div>
           </div>
         </div>
-        <QuickViewDialog />
+        <QuickViewDialog
+          dialogRef={dialogRef}
+          titleId={titleId}
+          product={product}
+          primaryImg={primaryImg}
+          sellingPrice={sellingPrice}
+          originalPrice={originalPrice}
+          discountPct={discountPct}
+          adding={adding}
+          added={added}
+          onAddToCart={handleAddToCart}
+          onClose={closeQuickView}
+        />
       </>
     );
   }
@@ -376,7 +417,19 @@ const ProductCard = ({ product, viewMode = 'grid' }) => {
           )}
         </div>
       </div>
-      <QuickViewDialog />
+      <QuickViewDialog
+        dialogRef={dialogRef}
+        titleId={titleId}
+        product={product}
+        primaryImg={primaryImg}
+        sellingPrice={sellingPrice}
+        originalPrice={originalPrice}
+        discountPct={discountPct}
+        adding={adding}
+        added={added}
+        onAddToCart={handleAddToCart}
+        onClose={closeQuickView}
+      />
     </>
   );
 };

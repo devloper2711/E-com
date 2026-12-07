@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import { useCart } from '../context/CartContext';
 import { useAuth } from '../context/AuthContext';
-import api, { resolveMediaUrl } from '../api/axios';
+import api, { resolveMediaUrl, toArray } from '../api/axios';
 
 const CheckoutPage = () => {
   const { items, totalItems, subtotal, deliveryCharge, fetchCart } = useCart();
@@ -82,12 +82,12 @@ const CheckoutPage = () => {
       .catch(() => {});
 
     api.get('coupons/available/')
-      .then((res) => setAvailableCoupons(res.data || []))
+      .then((res) => setAvailableCoupons(toArray(res.data)))
       .catch(() => {});
 
     api.get('accounts/addresses/')
       .then((res) => {
-        const list = res.data || [];
+        const list = toArray(res.data);
         setSavedAddresses(list);
         if (list.length > 0) {
           const def = list.find((a) => a.is_default) || list[0];

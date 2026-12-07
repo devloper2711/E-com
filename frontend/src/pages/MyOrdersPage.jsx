@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useId } from 'react';
+import React, { useState, useEffect, useRef, useId, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Truck,
@@ -12,7 +12,7 @@ import {
   Ban,
   Eye
 } from 'lucide-react';
-import api, { resolveMediaUrl } from '../api/axios';
+import api, { resolveMediaUrl, toArray } from '../api/axios';
 
 const TRACK_STEPS = ['confirmed', 'processing', 'packed', 'shipped', 'out_for_delivery', 'delivered'];
 
@@ -34,21 +34,21 @@ const MyOrdersPage = () => {
   const returnTitleId = useId();
   const detailTitleId = useId();
 
-  useEffect(() => {
-    fetchOrders();
-  }, []);
-
-  const fetchOrders = async () => {
+  const fetchOrders = useCallback(async () => {
     setLoading(true);
     try {
       const res = await api.get('orders/my-orders/');
-      setOrders(res.data);
-    } catch (err) {
-      console.error('Failed to load orders', err);
+      setOrders(toArray(res.data));
+    } catch {
+      setOrders([]);
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
+
+  useEffect(() => {
+    fetchOrders();
+  }, [fetchOrders]);
 
   const handleReturnSubmit = async (e) => {
     e.preventDefault();

@@ -1,6 +1,6 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
-import { ShieldCheck, Award, Truck, Headphones, Users, Building, ArrowRight, CheckCircle2 } from 'lucide-react';
+import { ShieldCheck, Award, Truck, Building, ArrowRight } from 'lucide-react';
 
 const AboutPage = () => {
   return (

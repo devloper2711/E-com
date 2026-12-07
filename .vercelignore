@@ -6,7 +6,13 @@ backend/*.sqlite3*
 backend/*.dump
 backend/*.json
 backend/*.bak
+backend/.env
+backend/.env.*
+!backend/.env.example
 frontend/node_modules/
 frontend/dist/
+frontend/.env
+frontend/.env.*
+!frontend/.env.example
 .git/
 .vscode/

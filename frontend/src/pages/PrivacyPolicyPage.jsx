@@ -1,5 +1,4 @@
 import React from 'react';
-import { ShieldCheck, Lock, Eye, FileText } from 'lucide-react';
 
 const PrivacyPolicyPage = () => {
   return (

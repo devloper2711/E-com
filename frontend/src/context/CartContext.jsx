@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
-import api from '../api/axios';
+import api, { toArray } from '../api/axios';
 import { useAuth } from './AuthContext';
 
 const CartContext = createContext();
@@ -32,15 +32,15 @@ export const CartProvider = ({ children }) => {
     try {
       const res = await api.get('cart/');
       setCart(res.data);
-      setItems(res.data.items || []);
-      setTotalItems(res.data.total_items || 0);
-      setSubtotal(res.data.subtotal || 0);
-      setOriginalSubtotal(res.data.original_subtotal || 0);
-      setDiscountSavings(res.data.discount_savings || 0);
-      setDeliveryCharge(res.data.delivery_charge || 0);
-      setGrandTotal(res.data.grand_total || 0);
-    } catch (err) {
-      console.error('Failed to fetch cart:', err);
+      setItems(toArray(res.data?.items));
+      setTotalItems(Number(res.data?.total_items || 0));
+      setSubtotal(Number(res.data?.subtotal || 0));
+      setOriginalSubtotal(Number(res.data?.original_subtotal || 0));
+      setDiscountSavings(Number(res.data?.discount_savings || 0));
+      setDeliveryCharge(Number(res.data?.delivery_charge || 0));
+      setGrandTotal(Number(res.data?.grand_total || 0));
+    } catch {
+      setItems([]);
     } finally {
       setLoading(false);
     }

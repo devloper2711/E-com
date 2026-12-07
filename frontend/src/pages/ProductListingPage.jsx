@@ -9,7 +9,7 @@ import {
   LayoutGrid,
   List
 } from 'lucide-react';
-import api from '../api/axios';
+import api, { toArray } from '../api/axios';
 import ProductCard from '../components/ProductCard';
 
 const ProductListingPage = () => {
@@ -18,7 +18,7 @@ const ProductListingPage = () => {
   const [products, setProducts] = useState([]);
   const [totalCount, setTotalCount] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
-  const [currentPage, setCurrentPage] = useState(1);
+  const currentPage = Math.max(1, Number(searchParams.get('page') || 1));
   const [categories, setCategories] = useState([]);
   const [brands, setBrands] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -46,13 +46,19 @@ const ProductListingPage = () => {
   const [localMaxPrice, setLocalMaxPrice] = useState(maxPriceParam);
 
   useEffect(() => {
+    setLocalMinPrice(minPriceParam);
+    setLocalMaxPrice(maxPriceParam);
+  }, [minPriceParam, maxPriceParam]);
+
+  useEffect(() => {
     const loadMeta = async () => {
       try {
         const [cRes, bRes] = await Promise.all([api.get('categories/'), api.get('brands/')]);
-        setCategories(cRes.data.results || cRes.data || []);
-        setBrands(bRes.data.results || bRes.data || []);
-      } catch (err) {
-        console.error('Failed to load filter metadata', err);
+        setCategories(toArray(cRes.data));
+        setBrands(toArray(bRes.data));
+      } catch {
+        setCategories([]);
+        setBrands([]);
       }
     };
     loadMeta();
@@ -68,18 +74,21 @@ const ProductListingPage = () => {
           params.set('page', currentPage.toString());
         }
         const res = await api.get(`products/?${params.toString()}`);
-        if (res.data.results) {
-          setProducts(res.data.results);
-          setTotalCount(res.data.count);
-          setTotalPages(Math.max(1, Math.ceil(res.data.count / 12)));
+        const list = toArray(res.data);
+        if (Array.isArray(res.data?.results)) {
+          setProducts(list);
+          setTotalCount(res.data.count ?? list.length);
+          setTotalPages(Math.max(1, Math.ceil((res.data.count ?? list.length) / 12)));
         } else {
-          setProducts(res.data);
-          setTotalCount(res.data.length);
+          setProducts(list);
+          setTotalCount(list.length);
           setTotalPages(1);
         }
-      } catch (err) {
-        console.error('Failed to fetch products', err);
-        setFetchError('Unable to load products right now. Please try again.');
+      } catch {
+        setProducts([]);
+        setTotalCount(0);
+        setTotalPages(1);
+        setFetchError('Unable to load products right now. Make sure the backend API is running and configured.');
       } finally {
         setLoading(false);
       }
@@ -89,6 +98,16 @@ const ProductListingPage = () => {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, [searchParams, currentPage]);
 
+  const setPage = (pageNum) => {
+    const newParams = new URLSearchParams(searchParams);
+    if (pageNum <= 1) {
+      newParams.delete('page');
+    } else {
+      newParams.set('page', String(pageNum));
+    }
+    setSearchParams(newParams);
+  };
+
   const updateFilter = (key, value) => {
     const newParams = new URLSearchParams(searchParams);
     if (value === null || value === '' || value === false) {
@@ -97,7 +116,6 @@ const ProductListingPage = () => {
       newParams.set(key, value);
     }
     newParams.delete('page');
-    setCurrentPage(1);
     setSearchParams(newParams);
   };
 
@@ -111,7 +129,6 @@ const ProductListingPage = () => {
     else newParams.delete('max_price');
 
     newParams.delete('page');
-    setCurrentPage(1);
     setSearchParams(newParams);
   };
 
@@ -119,7 +136,6 @@ const ProductListingPage = () => {
     setLocalMinPrice('');
     setLocalMaxPrice('');
     setSearchParams(new URLSearchParams());
-    setCurrentPage(1);
   };
 
   return (
@@ -465,7 +481,7 @@ const ProductListingPage = () => {
               <button
                 type="button"
                 disabled={currentPage <= 1}
-                onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                onClick={() => setPage(Math.max(1, currentPage - 1))}
                 className="px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-xs font-bold disabled:opacity-40"
               >
                 Previous
@@ -476,7 +492,7 @@ const ProductListingPage = () => {
               <button
                 type="button"
                 disabled={currentPage >= totalPages}
-                onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                onClick={() => setPage(Math.min(totalPages, currentPage + 1))}
                 className="px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-xs font-bold disabled:opacity-40"
               >
                 Next

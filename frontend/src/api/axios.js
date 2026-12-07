@@ -1,9 +1,24 @@
 import axios from 'axios';
 
-export const API_BASE_URL =
-  import.meta.env.VITE_API_BASE_URL ||
-  (import.meta.env.PROD ? '/api/' : 'http://127.0.0.1:8000/api/');
+export const PLACEHOLDER_BACKEND_URL = 'https://techbazaar-backend.onrender.com/api/';
+
+const normalizeApiBaseUrl = (raw) => {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) {
+    return import.meta.env.PROD ? PLACEHOLDER_BACKEND_URL : 'http://127.0.0.1:8000/api/';
+  }
+  return trimmed.endsWith('/') ? trimmed : `${trimmed}/`;
+};
+
+export const API_BASE_URL = normalizeApiBaseUrl(import.meta.env.VITE_API_BASE_URL);
 export const BACKEND_ORIGIN = API_BASE_URL.replace(/\/api\/?$/, '');
+export const IS_PLACEHOLDER_BACKEND = API_BASE_URL === PLACEHOLDER_BACKEND_URL;
+
+export const toArray = (payload) => {
+  if (Array.isArray(payload?.results)) return payload.results;
+  if (Array.isArray(payload)) return payload;
+  return [];
+};
 
 export const resolveMediaUrl = (url) => {
   if (!url) return 'https://images.unsplash.com/photo-1505740420928-5e560c06d30e?w=600&auto=format&fit=crop&q=80';
@@ -38,9 +53,22 @@ api.interceptors.request.use(
   (error) => Promise.reject(error)
 );
 
-// Response interceptor to handle unauthenticated sessions & token refresh
+// Response interceptor to handle unauthenticated sessions, HTML fallback errors & token refresh
 api.interceptors.response.use(
-  (response) => response,
+  (response) => {
+    const contentType = response.headers?.['content-type'] || '';
+    const reqUrl = response.config?.url || '';
+    if (
+      contentType.includes('text/html') &&
+      typeof response.data === 'string' &&
+      !reqUrl.includes('/print/')
+    ) {
+      return Promise.reject(
+        new Error('Backend API returned HTML instead of JSON. Please configure VITE_API_BASE_URL.')
+      );
+    }
+    return response;
+  },
   async (error) => {
     const originalRequest = error.config;
     const reqUrl = originalRequest?.url || '';

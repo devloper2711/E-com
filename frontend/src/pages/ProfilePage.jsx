@@ -1,8 +1,8 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import { User, MapPin, Plus, Trash2, Edit2, Check, ShieldCheck, Lock, Clock, Heart, ShoppingBag, Package, AlertTriangle } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import api, { resolveMediaUrl } from '../api/axios';
+import api, { resolveMediaUrl, toArray } from '../api/axios';
 import ProductCard from '../components/ProductCard';
 
 const ProfilePage = () => {
@@ -41,20 +41,29 @@ const ProfilePage = () => {
   const [recentlyViewed, setRecentlyViewed] = useState([]);
 
   useEffect(() => {
-    fetchAddresses();
-    api.get('accounts/recently-viewed/')
-      .then((res) => setRecentlyViewed(res.data || []))
-      .catch(() => {});
-  }, []);
+    if (!user) return;
+    setFirstName(user.first_name || '');
+    setLastName(user.last_name || '');
+    setEmail(user.email || '');
+    setPhone(user.phone || '');
+    setAvatar(user.avatar || '');
+  }, [user]);
 
-  const fetchAddresses = async () => {
+  const fetchAddresses = useCallback(async () => {
     try {
       const res = await api.get('accounts/addresses/');
-      setAddresses(res.data);
-    } catch (err) {
-      console.error('Failed to load addresses', err);
+      setAddresses(toArray(res.data));
+    } catch {
+      setAddresses([]);
     }
-  };
+  }, []);
+
+  useEffect(() => {
+    fetchAddresses();
+    api.get('accounts/recently-viewed/')
+      .then((res) => setRecentlyViewed(toArray(res.data)))
+      .catch(() => {});
+  }, [fetchAddresses]);
 
   const handleProfileSave = async (e) => {
     e.preventDefault();

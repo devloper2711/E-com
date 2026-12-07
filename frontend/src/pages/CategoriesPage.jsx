@@ -1,19 +1,22 @@
 import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
-import { Headphones, Radio, Volume2, Cable, Layers, ArrowRight } from 'lucide-react';
-import api from '../api/axios';
+import { Headphones, Radio, Volume2, Cable, ArrowRight, AlertCircle } from 'lucide-react';
+import api, { toArray } from '../api/axios';
 
 const CategoriesPage = () => {
   const [categories, setCategories] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [fetchError, setFetchError] = useState('');
 
   useEffect(() => {
     const fetchCategories = async () => {
       try {
+        setFetchError('');
         const res = await api.get('categories/');
-        setCategories(res.data.results || res.data || []);
-      } catch (err) {
-        console.error('Failed to load categories', err);
+        setCategories(toArray(res.data));
+      } catch {
+        setCategories([]);
+        setFetchError('Unable to load categories because the backend API is not connected yet.');
       } finally {
         setLoading(false);
       }
@@ -42,6 +45,13 @@ const CategoriesPage = () => {
           Find exactly what fits your audio lifestyle, from daily workout neckbands to audiophile studio headphones.
         </p>
       </div>
+
+      {fetchError && (
+        <div role="alert" className="p-4 bg-amber-50 border border-amber-300 text-amber-900 rounded-2xl text-xs font-semibold flex items-center gap-2">
+          <AlertCircle className="w-4 h-4 text-amber-700 flex-shrink-0" aria-hidden="true" />
+          <span>{fetchError}</span>
+        </div>
+      )}
 
       {loading ? (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
