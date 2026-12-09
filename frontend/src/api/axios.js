@@ -5,7 +5,7 @@ export const PLACEHOLDER_BACKEND_URL = 'https://techbazaar-backend.onrender.com/
 const normalizeApiBaseUrl = (raw) => {
   const trimmed = (raw || '').trim();
   if (!trimmed) {
-    return import.meta.env.PROD ? PLACEHOLDER_BACKEND_URL : 'http://127.0.0.1:8000/api/';
+    return import.meta.env.PROD ? '/api/' : 'http://127.0.0.1:8000/api/';
   }
   return trimmed.endsWith('/') ? trimmed : `${trimmed}/`;
 };

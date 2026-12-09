@@ -10,6 +10,7 @@ from django.contrib.auth.models import User
 from django.contrib.auth.password_validation import validate_password
 from django.contrib.auth.tokens import default_token_generator
 from django.core.exceptions import ValidationError as DjangoValidationError
+from django.core.validators import validate_email
 from django.db.models import Sum, Count, Q
 from django.utils.encoding import force_bytes, force_str
 from django.utils.http import urlsafe_base64_encode, urlsafe_base64_decode
@@ -20,10 +21,11 @@ from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.views import TokenObtainPairView
 from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
 
-from .models import CustomerProfile, Address, AuditLog, RecentlyViewed
+from .models import CustomerProfile, Address, AuditLog, RecentlyViewed, ROLE_CHOICES
 from .serializers import UserSerializer, RegisterSerializer, AddressSerializer, AuditLogSerializer
 from .permissions import IsSuperAdminUser, IsAdminOrViewer
 from .audit import log_action
+from config.utils import parse_bool
 from dashboard.models import WebsiteSetting
 from dashboard.notifications import dispatch_notification, is_email_configured
 from products.models import Product
@@ -378,7 +380,20 @@ class PasswordResetRequestView(APIView):
         if user:
             uid = urlsafe_base64_encode(force_bytes(user.pk))
             token = default_token_generator.make_token(user)
-            frontend_origin = request.headers.get('Origin') or getattr(settings, 'FRONTEND_URL', '').strip() or request.build_absolute_uri('/').rstrip('/')
+            raw_origin = (request.headers.get('Origin') or '').strip().rstrip('/')
+            allowed_origins = {
+                origin.rstrip('/') for origin in (
+                    list(getattr(settings, 'CORS_ALLOWED_ORIGINS', []))
+                    + list(getattr(settings, 'CSRF_TRUSTED_ORIGINS', []))
+                ) if origin
+            }
+            configured_frontend = getattr(settings, 'FRONTEND_URL', '').strip().rstrip('/')
+            if configured_frontend:
+                allowed_origins.add(configured_frontend)
+            if raw_origin and raw_origin in allowed_origins:
+                frontend_origin = raw_origin
+            else:
+                frontend_origin = configured_frontend or request.build_absolute_uri('/').rstrip('/')
             reset_link = f"{frontend_origin}/forgot-password?uid={uid}&token={token}"
             dispatch_notification(
                 recipient=user,
@@ -440,20 +455,31 @@ class UserProfileView(APIView):
     def put(self, request):
         user = request.user
         data = request.data
-        user.first_name = data.get('first_name', user.first_name)
-        user.last_name = data.get('last_name', user.last_name)
-        new_email = data.get('email', user.email)
+        new_email = (data.get('email', user.email) or '').strip()
         if new_email and new_email != user.email:
+            try:
+                validate_email(new_email)
+            except DjangoValidationError:
+                return Response({'error': 'Please enter a valid email address.'}, status=status.HTTP_400_BAD_REQUEST)
             if User.objects.filter(email__iexact=new_email).exclude(pk=user.pk).exists():
                 return Response({'error': 'That email is already registered to another account.'}, status=status.HTTP_400_BAD_REQUEST)
             user.email = new_email
+
+        avatar_val = None
+        if 'avatar' in data:
+            avatar_val = (data.get('avatar') or '').strip()
+            if avatar_val and not (avatar_val.startswith(('https://', 'http://', '/')) or avatar_val.startswith('data:image/')):
+                return Response({'error': 'Invalid avatar URL or image format.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        user.first_name = data.get('first_name', user.first_name)
+        user.last_name = data.get('last_name', user.last_name)
         user.save()
 
         profile, _ = CustomerProfile.objects.get_or_create(user=user)
         if 'phone' in data:
             profile.phone = data['phone']
-        if 'avatar' in data:
-            profile.avatar = data['avatar']
+        if avatar_val is not None:
+            profile.avatar = avatar_val
         profile.save()
 
         log_action(user, 'UPDATE_PROFILE', 'Accounts', user.id, user.username, 'Updated profile details', request)
@@ -596,16 +622,31 @@ class AdminCustomerDetailView(APIView):
             return Response({'error': 'User not found'}, status=status.HTTP_404_NOT_FOUND)
 
         role = request.data.get('role')
-        is_active = request.data.get('is_active')
+        raw_is_active = request.data.get('is_active')
+
+        if role is not None:
+            valid_roles = {choice[0] for choice in ROLE_CHOICES}
+            if role not in valid_roles:
+                return Response({'error': f'Invalid role. Allowed: {sorted(valid_roles)}'}, status=status.HTTP_400_BAD_REQUEST)
+            if target_user.pk == request.user.pk and role != 'super_admin':
+                return Response({'error': 'You cannot demote your own Super Admin role.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        parsed_is_active = None
+        if raw_is_active is not None:
+            parsed_is_active = parse_bool(raw_is_active, default=None)
+            if parsed_is_active is None:
+                return Response({'error': 'Invalid is_active boolean value.'}, status=status.HTTP_400_BAD_REQUEST)
+            if target_user.pk == request.user.pk and not parsed_is_active:
+                return Response({'error': 'You cannot deactivate your own Super Admin account.'}, status=status.HTTP_400_BAD_REQUEST)
 
         profile, _ = CustomerProfile.objects.get_or_create(user=target_user)
-        if role:
+        if role is not None:
             profile.role = role
             target_user.is_staff = (role != 'customer')
             profile.save()
 
-        if is_active is not None:
-            target_user.is_active = bool(is_active)
+        if parsed_is_active is not None:
+            target_user.is_active = parsed_is_active
 
         target_user.save()
 

@@ -35,9 +35,11 @@ _load_dotenv(BASE_DIR / '.env')
 SECRET_KEY = os.environ.get('DJANGO_SECRET_KEY', 'techbazaar-enterprise-ecom-secret-key-prod-ready-hash')
 
 _IS_VERCEL = bool(os.environ.get('VERCEL') or os.environ.get('VERCEL_ENV'))
-DEBUG = os.environ.get('DJANGO_DEBUG', 'False' if _IS_VERCEL else 'True').lower() in ('true', '1', 'yes')
+_DEBUG_RAW = os.environ.get('DJANGO_DEBUG', os.environ.get('DEBUG', 'False' if _IS_VERCEL else 'True'))
+DEBUG = _DEBUG_RAW.lower() in ('true', '1', 'yes')
 
-ALLOWED_HOSTS = [h.strip() for h in os.environ.get('DJANGO_ALLOWED_HOSTS', '*').split(',') if h.strip()]
+_ALLOWED_HOSTS_RAW = os.environ.get('DJANGO_ALLOWED_HOSTS', os.environ.get('ALLOWED_HOSTS', '*'))
+ALLOWED_HOSTS = [h.strip() for h in _ALLOWED_HOSTS_RAW.split(',') if h.strip()]
 for _host_env in ('RENDER_EXTERNAL_HOSTNAME', 'RAILWAY_PUBLIC_DOMAIN', 'VERCEL_URL', 'VERCEL_PROJECT_PRODUCTION_URL'):
     _host_val = os.environ.get(_host_env, '').strip()
     if _host_val and _host_val not in ALLOWED_HOSTS:
@@ -108,10 +110,18 @@ TEMPLATES = [
 WSGI_APPLICATION = 'config.wsgi.application'
 
 def _build_database_config():
-    database_url = (
-        os.environ.get('DATABASE_URL', '').strip()
-        or os.environ.get('POSTGRES_URL', '').strip()
-    )
+    if _IS_VERCEL:
+        database_url = (
+            os.environ.get('DATABASE_URL_POOLED', '').strip()
+            or os.environ.get('DATABASE_URL', '').strip()
+            or os.environ.get('POSTGRES_URL', '').strip()
+        )
+    else:
+        database_url = (
+            os.environ.get('DATABASE_URL', '').strip()
+            or os.environ.get('POSTGRES_URL', '').strip()
+            or os.environ.get('DATABASE_URL_POOLED', '').strip()
+        )
     conn_max_age = 0 if _IS_VERCEL else 600
     if database_url:
         parsed = urlparse(database_url)
@@ -126,6 +136,8 @@ def _build_database_config():
             'CONN_MAX_AGE': conn_max_age,
         }
         sslmode = query_params.get('sslmode', [os.environ.get('DB_SSLMODE', '').strip()])[0]
+        if not sslmode and parsed.hostname and parsed.hostname.endswith('.neon.tech'):
+            sslmode = 'require'
         if sslmode:
             db_config['OPTIONS'] = {'sslmode': sslmode}
         return db_config
@@ -163,17 +175,32 @@ TIME_ZONE = 'UTC'
 USE_I18N = True
 USE_TZ = True
 
+from config.storage import configure_cloudinary, is_cloudinary_configured
+
 STATIC_URL = 'static/'
 STATIC_ROOT = BASE_DIR / 'staticfiles'
-if _HAS_WHITENOISE:
-    STORAGES = {
-        'default': {
-            'BACKEND': 'django.core.files.storage.FileSystemStorage',
-        },
-        'staticfiles': {
-            'BACKEND': 'whitenoise.storage.CompressedStaticFilesStorage',
-        },
-    }
+_USE_CLOUDINARY = is_cloudinary_configured()
+if _USE_CLOUDINARY:
+    configure_cloudinary()
+
+_DEFAULT_FILE_STORAGE = (
+    'config.storage.CloudinaryMediaStorage'
+    if _USE_CLOUDINARY
+    else 'django.core.files.storage.FileSystemStorage'
+)
+_STATICFILES_STORAGE = (
+    'whitenoise.storage.CompressedStaticFilesStorage'
+    if _HAS_WHITENOISE
+    else 'django.contrib.staticfiles.storage.StaticFilesStorage'
+)
+STORAGES = {
+    'default': {
+        'BACKEND': _DEFAULT_FILE_STORAGE,
+    },
+    'staticfiles': {
+        'BACKEND': _STATICFILES_STORAGE,
+    },
+}
 MEDIA_URL = '/media/'
 MEDIA_ROOT = BASE_DIR / 'media'
 

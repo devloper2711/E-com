@@ -52,8 +52,14 @@ class ApplyCouponView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def post(self, request):
-        code = request.data.get('code', '').strip().upper()
-        subtotal = float(request.data.get('subtotal', 0.0))
+        code = str(request.data.get('code', '')).strip().upper()
+        raw_subtotal = request.data.get('subtotal', 0.0)
+        try:
+            subtotal = float(raw_subtotal if raw_subtotal not in (None, '') else 0.0)
+        except (TypeError, ValueError):
+            return Response({'error': 'Invalid subtotal amount.'}, status=status.HTTP_400_BAD_REQUEST)
+        if subtotal < 0:
+            return Response({'error': 'Subtotal cannot be negative.'}, status=status.HTTP_400_BAD_REQUEST)
 
         if not code:
             return Response({'error': 'Coupon code is required'}, status=status.HTTP_400_BAD_REQUEST)
@@ -63,13 +69,17 @@ class ApplyCouponView(APIView):
         except Coupon.DoesNotExist:
             return Response({'error': 'Invalid coupon code'}, status=status.HTTP_400_BAD_REQUEST)
 
-        cart = Cart.objects.filter(user=request.user).prefetch_related('items__product').first()
+        cart = Cart.objects.filter(user=request.user).prefetch_related('items__product', 'items__variant').first()
         cart_items = list(cart.items.all()) if cart else []
 
-        # If subtotal not provided, calculate from cart
-        if subtotal <= 0 and cart_items:
+        # Compute authoritative subtotal from cart whenever cart has items to prevent spoofing
+        if cart_items:
             subtotal = sum(
-                Promotion.get_effective_pricing(it.product)['effective_price'] * it.quantity
+                max(
+                    0.0,
+                    Promotion.get_effective_pricing(it.product)['effective_price']
+                    + (float(it.variant.price_modifier) if it.variant else 0.0),
+                ) * it.quantity
                 for it in cart_items
             )
 

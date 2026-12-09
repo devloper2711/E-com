@@ -119,7 +119,8 @@ class ProductListSerializer(serializers.ModelSerializer):
         return self._get_promo_info(obj)['active_promotion']
 
     def get_primary_image(self, obj):
-        first_img = obj.images.filter(is_primary=True).first() or obj.images.first()
+        images = list(obj.images.all())
+        first_img = next((img for img in images if img.is_primary), None) or (images[0] if images else None)
         if first_img:
             return first_img.effective_url
         return "https://images.unsplash.com/photo-1505740420928-5e560c06d30e?w=600&auto=format&fit=crop&q=80"
@@ -177,7 +178,8 @@ class ProductDetailSerializer(serializers.ModelSerializer):
         return self._get_promo_info(obj)['active_promotion']
 
     def get_primary_image(self, obj):
-        first_img = obj.images.filter(is_primary=True).first() or obj.images.first()
+        images = list(obj.images.all())
+        first_img = next((img for img in images if img.is_primary), None) or (images[0] if images else None)
         if first_img:
             return first_img.effective_url
         return "https://images.unsplash.com/photo-1505740420928-5e560c06d30e?w=600&auto=format&fit=crop&q=80"

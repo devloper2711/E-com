@@ -7,3 +7,4 @@ psycopg2-binary>=2.9,<3.0
 PyJWT>=2.15,<3.0
 gunicorn>=23.0,<24.0
 whitenoise>=6.8,<7.0
+cloudinary>=1.41,<2.0

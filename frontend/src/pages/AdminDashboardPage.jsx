@@ -1950,7 +1950,7 @@ const AdminDashboardPage = () => {
           <div className="bg-white rounded-3xl max-w-md w-full p-6 space-y-4 shadow-2xl text-xs">
             <h3 className="text-sm font-black">{editingBrand ? 'Edit Brand' : 'Add Brand'}</h3>
             <form onSubmit={handleBrandSubmit} className="space-y-3">
-              <input type="text" required placeholder="Brand Name" value={brandForm.name} onChange={(e) => setBrandForm({ ...brandForm, name: e.target.value, slug: e.target.value.toLowerCase().replace(/\s+/g, '-') })} className="w-full p-2.5 border rounded-xl" />
+              <input type="text" required placeholder="Brand Name" value={brandForm.name} onChange={(e) => setBrandForm({ ...brandForm, name: e.target.value, slug: e.target.value.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') })} className="w-full p-2.5 border rounded-xl" />
               <input type="text" required placeholder="Slug" value={brandForm.slug} onChange={(e) => setBrandForm({ ...brandForm, slug: e.target.value })} className="w-full p-2.5 border rounded-xl" />
               <input type="url" placeholder="Logo URL (optional)" value={brandForm.logo} onChange={(e) => setBrandForm({ ...brandForm, logo: e.target.value })} className="w-full p-2.5 border rounded-xl" />
               <input type="file" accept="image/*" onChange={(e) => setBrandForm({ ...brandForm, logo_file: e.target.files[0] })} className="w-full p-2 border rounded-xl" />
@@ -1971,7 +1971,7 @@ const AdminDashboardPage = () => {
           <div className="bg-white rounded-3xl max-w-md w-full p-6 space-y-4 shadow-2xl text-xs">
             <h3 className="text-sm font-black">{editingCategory ? 'Edit Category' : 'Add Category'}</h3>
             <form onSubmit={handleCategorySubmit} className="space-y-3">
-              <input type="text" required placeholder="Category Name" value={categoryForm.name} onChange={(e) => setCategoryForm({ ...categoryForm, name: e.target.value, slug: e.target.value.toLowerCase().replace(/\s+/g, '-') })} className="w-full p-2.5 border rounded-xl" />
+              <input type="text" required placeholder="Category Name" value={categoryForm.name} onChange={(e) => setCategoryForm({ ...categoryForm, name: e.target.value, slug: e.target.value.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') })} className="w-full p-2.5 border rounded-xl" />
               <input type="text" required placeholder="Slug" value={categoryForm.slug} onChange={(e) => setCategoryForm({ ...categoryForm, slug: e.target.value })} className="w-full p-2.5 border rounded-xl" />
               <select value={categoryForm.parent || ''} onChange={(e) => setCategoryForm({ ...categoryForm, parent: e.target.value })} className="w-full p-2.5 border rounded-xl bg-white">
                 <option value="">Top-Level Category (No Parent)</option>

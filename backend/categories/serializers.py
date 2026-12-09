@@ -1,5 +1,6 @@
 from rest_framework import serializers
 from .models import Category
+from config.utils import validate_uploaded_image
 
 class SubcategorySerializer(serializers.ModelSerializer):
     class Meta:
@@ -19,6 +20,9 @@ class CategorySerializer(serializers.ModelSerializer):
             'image', 'image_file', 'effective_image', 'icon', 'display_order', 'is_active',
             'product_count', 'subcategories', 'created_at'
         ]
+
+    def validate_image_file(self, value):
+        return validate_uploaded_image(value)
 
     def get_effective_image(self, obj):
         if obj.image_file:

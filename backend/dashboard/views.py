@@ -26,6 +26,7 @@ from .serializers import (
 )
 from accounts.permissions import CanManageMarketing, CanManageSupport, IsSuperAdminUser, IsAdminOrViewer
 from accounts.audit import log_action
+from config.utils import sanitize_csv_cell
 from .notifications import dispatch_notification
 
 
@@ -289,7 +290,15 @@ class WebsiteSettingView(APIView):
         if serializer.is_valid():
             s = serializer.save()
             log_action(request.user, 'UPDATE_SETTINGS', 'Settings', s.id, s.site_name, 'Updated website configuration', request)
-            return Response(WebsiteSettingSerializer(s).data)
+            resp_data = WebsiteSettingSerializer(s).data
+            is_super = bool(
+                request.user
+                and request.user.is_authenticated
+                and (request.user.is_superuser or (hasattr(request.user, 'profile') and request.user.profile.is_super_admin()))
+            )
+            if not is_super:
+                resp_data.pop('razorpay_key_secret', None)
+            return Response(resp_data)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
 
@@ -340,9 +349,12 @@ class AdminReportsView(APIView):
 
         net_revenue = max(0.0, round(gross_sales - total_refunds - total_gst, 2))
 
-        all_products = Product.objects.all()
-        inventory_valuation = float(sum(p.purchase_price * p.stock_quantity for p in all_products))
-        total_stock_units = sum(p.stock_quantity for p in all_products)
+        prod_agg = Product.objects.aggregate(
+            valuation=Sum(F('purchase_price') * F('stock_quantity')),
+            total_units=Sum('stock_quantity'),
+        )
+        inventory_valuation = float(prod_agg['valuation'] or 0.0)
+        total_stock_units = int(prod_agg['total_units'] or 0)
 
         items_qs = OrderItem.objects.filter(order__in=orders_qs)
         total_units_sold = int(items_qs.aggregate(u=Sum('quantity'))['u'] or 0)
@@ -464,15 +476,15 @@ class AdminReportsExportCsvView(APIView):
 
         if report_type == 'sales':
             writer.writerow(['Order Number', 'Date', 'Customer', 'Items Count', 'Payment Method', 'Payment Status', 'Status', 'Discount', 'GST', 'Grand Total'])
-            for order in Order.objects.all().order_by('-created_at'):
+            for order in Order.objects.annotate(item_count=Count('items')).order_by('-created_at'):
                 writer.writerow([
-                    order.order_number,
+                    sanitize_csv_cell(order.order_number),
                     order.created_at.strftime('%Y-%m-%d %H:%M'),
-                    order.shipping_full_name,
-                    order.items.count(),
-                    order.payment_method,
-                    order.payment_status,
-                    order.status,
+                    sanitize_csv_cell(order.shipping_full_name),
+                    order.item_count,
+                    sanitize_csv_cell(order.payment_method),
+                    sanitize_csv_cell(order.payment_status),
+                    sanitize_csv_cell(order.status),
                     order.discount_amount,
                     order.gst_amount,
                     order.grand_total,
@@ -483,37 +495,39 @@ class AdminReportsExportCsvView(APIView):
                 'product_id', 'product_name', 'product_sku'
             ).annotate(units=Sum('quantity'), rev=Sum('item_total')).order_by('-rev')
             for r in rows:
-                writer.writerow([r['product_id'], r['product_name'], r['product_sku'], r['units'], r['rev']])
+                writer.writerow([r['product_id'], sanitize_csv_cell(r['product_name']), sanitize_csv_cell(r['product_sku']), r['units'], r['rev']])
         elif report_type == 'categories':
             writer.writerow(['Category', 'Orders Count', 'Units Sold', 'Total Revenue'])
             rows = OrderItem.objects.exclude(order__status='cancelled').filter(product__category__isnull=False).values(
                 'product__category__name'
             ).annotate(orders=Count('order', distinct=True), units=Sum('quantity'), rev=Sum('item_total')).order_by('-rev')
             for r in rows:
-                writer.writerow([r['product__category__name'], r['orders'], r['units'], r['rev']])
+                writer.writerow([sanitize_csv_cell(r['product__category__name']), r['orders'], r['units'], r['rev']])
         elif report_type == 'customers':
             writer.writerow(['Username', 'Email', 'Customer Name', 'Orders Count', 'Total Spent'])
             rows = Order.objects.exclude(status='cancelled').values(
                 'user__username', 'user__email', 'shipping_full_name'
             ).annotate(orders=Count('id'), spent=Sum('grand_total')).order_by('-spent')
             for r in rows:
-                writer.writerow([r['user__username'], r['user__email'], r['shipping_full_name'], r['orders'], r['spent']])
+                writer.writerow([sanitize_csv_cell(r['user__username']), sanitize_csv_cell(r['user__email']), sanitize_csv_cell(r['shipping_full_name']), r['orders'], r['spent']])
         elif report_type == 'inventory':
             writer.writerow(['SKU', 'Product Name', 'Brand', 'Category', 'Stock Qty', 'Min Alert', 'Purchase Price', 'Selling Price', 'Inventory Value', 'Status'])
             for p in Product.objects.select_related('brand', 'category').all().order_by('name'):
                 writer.writerow([
-                    p.sku, p.name, p.brand.name if p.brand else '', p.category.name if p.category else '',
+                    sanitize_csv_cell(p.sku), sanitize_csv_cell(p.name),
+                    sanitize_csv_cell(p.brand.name if p.brand else ''),
+                    sanitize_csv_cell(p.category.name if p.category else ''),
                     p.stock_quantity, p.min_stock_alert, p.purchase_price,
-                    p.discounted_price or p.original_price, round(p.purchase_price * p.stock_quantity, 2), p.status,
+                    p.discounted_price or p.original_price, round(p.purchase_price * p.stock_quantity, 2), sanitize_csv_cell(p.status),
                 ])
         else:
             writer.writerow(['Invoice No', 'Order No', 'Date', 'Customer State', 'Is Interstate', 'Taxable Value', 'CGST', 'SGST', 'IGST', 'Total Tax', 'Grand Total'])
             for order in Order.objects.exclude(status='cancelled').order_by('-created_at'):
                 writer.writerow([
-                    order.invoice_number or f"INV-{order.order_number}",
-                    order.order_number,
+                    sanitize_csv_cell(order.invoice_number or f"INV-{order.order_number}"),
+                    sanitize_csv_cell(order.order_number),
                     order.created_at.strftime('%Y-%m-%d'),
-                    order.shipping_state,
+                    sanitize_csv_cell(order.shipping_state),
                     'Yes' if order.is_interstate else 'No',
                     round(float(order.subtotal) / 1.18, 2),
                     order.cgst_amount, order.sgst_amount, order.igst_amount,

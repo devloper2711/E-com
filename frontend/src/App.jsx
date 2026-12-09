@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { Suspense, lazy } from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { CartProvider } from './context/CartContext';
@@ -7,26 +7,33 @@ import { WishlistProvider } from './context/WishlistContext';
 import MainLayout from './layouts/MainLayout';
 import HomePage from './pages/HomePage';
 import ProductListingPage from './pages/ProductListingPage';
-import ProductDetailPage from './pages/ProductDetailPage';
-import CartPage from './pages/CartPage';
-import CheckoutPage from './pages/CheckoutPage';
-import OrderSuccessPage from './pages/OrderSuccessPage';
-import LoginPage from './pages/LoginPage';
-import RegisterPage from './pages/RegisterPage';
-import ProfilePage from './pages/ProfilePage';
-import MyOrdersPage from './pages/MyOrdersPage';
-import WishlistPage from './pages/WishlistPage';
-import AdminDashboardPage from './pages/AdminDashboardPage';
-import AboutPage from './pages/AboutPage';
-import ContactPage from './pages/ContactPage';
-import PrivacyPolicyPage from './pages/PrivacyPolicyPage';
-import TermsPage from './pages/TermsPage';
-import ShippingPolicyPage from './pages/ShippingPolicyPage';
-import ReturnsPolicyPage from './pages/ReturnsPolicyPage';
-import FaqPage from './pages/FaqPage';
-import BrandsPage from './pages/BrandsPage';
-import CategoriesPage from './pages/CategoriesPage';
-import ForgotPasswordPage from './pages/ForgotPasswordPage';
+
+const ProductDetailPage = lazy(() => import('./pages/ProductDetailPage'));
+const CartPage = lazy(() => import('./pages/CartPage'));
+const CheckoutPage = lazy(() => import('./pages/CheckoutPage'));
+const OrderSuccessPage = lazy(() => import('./pages/OrderSuccessPage'));
+const LoginPage = lazy(() => import('./pages/LoginPage'));
+const RegisterPage = lazy(() => import('./pages/RegisterPage'));
+const ProfilePage = lazy(() => import('./pages/ProfilePage'));
+const MyOrdersPage = lazy(() => import('./pages/MyOrdersPage'));
+const WishlistPage = lazy(() => import('./pages/WishlistPage'));
+const AdminDashboardPage = lazy(() => import('./pages/AdminDashboardPage'));
+const AboutPage = lazy(() => import('./pages/AboutPage'));
+const ContactPage = lazy(() => import('./pages/ContactPage'));
+const PrivacyPolicyPage = lazy(() => import('./pages/PrivacyPolicyPage'));
+const TermsPage = lazy(() => import('./pages/TermsPage'));
+const ShippingPolicyPage = lazy(() => import('./pages/ShippingPolicyPage'));
+const ReturnsPolicyPage = lazy(() => import('./pages/ReturnsPolicyPage'));
+const FaqPage = lazy(() => import('./pages/FaqPage'));
+const BrandsPage = lazy(() => import('./pages/BrandsPage'));
+const CategoriesPage = lazy(() => import('./pages/CategoriesPage'));
+const ForgotPasswordPage = lazy(() => import('./pages/ForgotPasswordPage'));
+
+const PageLoader = () => (
+  <div className="min-h-[50vh] flex items-center justify-center">
+    <div className="h-8 w-8 rounded-full border-4 border-primary/20 border-t-primary animate-spin" />
+  </div>
+);
 
 // Protected Route for authenticated users
 const ProtectedRoute = ({ children }) => {
@@ -50,7 +57,8 @@ function App() {
       <AuthProvider>
         <CartProvider>
           <WishlistProvider>
-            <Routes>
+            <Suspense fallback={<PageLoader />}>
+              <Routes>
               <Route path="/" element={<MainLayout />}>
                 <Route index element={<HomePage />} />
                 <Route path="products" element={<ProductListingPage />} />
@@ -117,7 +125,8 @@ function App() {
                 {/* 404 Fallback */}
                 <Route path="*" element={<Navigate to="/" replace />} />
               </Route>
-            </Routes>
+              </Routes>
+            </Suspense>
           </WishlistProvider>
         </CartProvider>
       </AuthProvider>

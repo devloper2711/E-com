@@ -5,10 +5,13 @@ from django.conf import settings
 from django.db import transaction
 from django.db.models import Q, Sum
 from django.utils import timezone
+from django.utils.html import escape
 from django.http import HttpResponse
 from rest_framework import status, permissions, generics
 from rest_framework.views import APIView
 from rest_framework.response import Response
+
+from config.utils import parse_int, sanitize_csv_cell
 
 from .models import Order, OrderItem, Shipment, ReturnRequest, OrderStatusHistory, BillingDocument, Refund
 from .serializers import (
@@ -134,6 +137,46 @@ def generate_order_billing_documents(order, user=None):
             'notes': 'Warehouse Logistics Dispatch Packing Slip',
         }
     )
+
+
+def _restore_order_stock(order, performed_by, movement_type, notes):
+    """Restore Product, matching ProductVariant, and Inventory stock atomically."""
+    for it in order.items.select_related('product').all():
+        if not it.product:
+            continue
+        product = Product.objects.select_for_update().get(pk=it.product_id)
+        prev_stock = product.stock_quantity
+        product.stock_quantity += it.quantity
+        product.save(update_fields=['stock_quantity'])
+
+        if it.variant_name or it.product_sku:
+            variant = None
+            if it.product_sku and it.product_sku != product.sku:
+                variant = ProductVariant.objects.select_for_update().filter(
+                    product=product, sku=it.product_sku
+                ).first()
+            if variant is None and it.variant_name:
+                variant = ProductVariant.objects.select_for_update().filter(
+                    product=product, name=it.variant_name
+                ).first()
+            if variant is not None:
+                variant.stock_quantity += it.quantity
+                variant.save(update_fields=['stock_quantity'])
+
+        inv, _ = Inventory.objects.select_for_update().get_or_create(product=product)
+        inv.stock_quantity = product.stock_quantity
+        inv.save(update_fields=['stock_quantity'])
+
+        StockMovement.objects.create(
+            product=product,
+            movement_type=movement_type,
+            quantity=it.quantity,
+            previous_stock=prev_stock,
+            new_stock=product.stock_quantity,
+            reference=order.order_number,
+            performed_by=performed_by,
+            notes=notes,
+        )
 
 
 class CheckoutSummaryView(APIView):
@@ -312,24 +355,32 @@ class CheckoutView(APIView):
 
         items_payload = data.get('items')
         checkout_items = []
+        locked_cart = None
 
         if items_payload and isinstance(items_payload, list) and len(items_payload) > 0:
             for item in items_payload:
                 p_id = item.get('product_id') or item.get('id')
                 v_id = item.get('variant_id')
-                qty = int(item.get('quantity', 1))
-                if qty <= 0:
-                    return Response({'error': 'Quantity must be at least 1'}, status=status.HTTP_400_BAD_REQUEST)
+                try:
+                    qty = parse_int(item.get('quantity', 1), 'quantity', min_val=1)
+                except ValueError as exc:
+                    return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
                 checkout_items.append((p_id, v_id, qty))
         else:
-            cart = Cart.objects.filter(user=user).first()
-            if not cart or not cart.items.exists():
+            locked_cart = Cart.objects.select_for_update().filter(user=user).first()
+            if not locked_cart or not locked_cart.items.exists():
                 return Response({'error': 'Cart is empty'}, status=status.HTTP_400_BAD_REQUEST)
-            for cart_item in cart.items.all():
+            for cart_item in locked_cart.items.all():
                 checkout_items.append((cart_item.product_id, cart_item.variant_id, cart_item.quantity))
 
         if not checkout_items:
             return Response({'error': 'No items to checkout'}, status=status.HTTP_400_BAD_REQUEST)
+
+        # Aggregate duplicate (product_id, variant_id) entries before locking/validating stock
+        aggregated = {}
+        for p_id, v_id, qty in checkout_items:
+            key = (p_id, v_id)
+            aggregated[key] = aggregated.get(key, 0) + qty
 
         subtotal = Decimal('0.00')
         order_items_to_create = []
@@ -337,11 +388,14 @@ class CheckoutView(APIView):
         locked_promo_name = ''
         products_for_coupon = []
         low_stock_alerts = []
+        stock_updates = []
 
-        for p_id, v_id, qty in checkout_items:
+        # Pass 1: Lock and validate ALL products, variants, and stock BEFORE mutating any rows
+        for (p_id, v_id), qty in aggregated.items():
             try:
                 product = Product.objects.select_for_update().get(pk=p_id, is_active=True)
             except Product.DoesNotExist:
+                transaction.set_rollback(True)
                 return Response({'error': f'Product ID {p_id} not found or inactive'}, status=status.HTTP_400_BAD_REQUEST)
 
             variant = None
@@ -349,11 +403,13 @@ class CheckoutView(APIView):
                 try:
                     variant = ProductVariant.objects.select_for_update().get(pk=v_id, product=product, is_active=True)
                 except ProductVariant.DoesNotExist:
+                    transaction.set_rollback(True)
                     return Response({'error': f'Selected variant for {product.name} is unavailable'}, status=status.HTTP_400_BAD_REQUEST)
 
             avail = variant.stock_quantity if variant else product.available_stock
-            if avail < qty:
-                return Response({'error': f'Insufficient stock for {product.name}. Only {avail} left.'}, status=status.HTTP_400_BAD_REQUEST)
+            if avail < qty or product.stock_quantity < qty:
+                transaction.set_rollback(True)
+                return Response({'error': f'Insufficient stock for {product.name}. Only {min(avail, product.stock_quantity)} left.'}, status=status.HTTP_400_BAD_REQUEST)
 
             pricing = Promotion.get_effective_pricing(product)
             promo_info = pricing.get('active_promotion')
@@ -370,7 +426,8 @@ class CheckoutView(APIView):
             subtotal += item_total
             products_for_coupon.append(product)
 
-            primary_img = product.images.filter(is_primary=True).first() or product.images.first()
+            imgs = list(product.images.all())
+            primary_img = next((im for im in imgs if im.is_primary), imgs[0] if imgs else None)
             img_url = primary_img.effective_url if primary_img else ''
 
             order_items_to_create.append({
@@ -386,53 +443,30 @@ class CheckoutView(APIView):
                 'quantity': qty,
                 'total': item_total,
             })
+            stock_updates.append((product, variant, qty))
 
-            prev_stock = product.stock_quantity
-            product.stock_quantity = max(0, product.stock_quantity - qty)
-            product.save(update_fields=['stock_quantity'])
-
-            if variant:
-                variant.stock_quantity = max(0, variant.stock_quantity - qty)
-                variant.save(update_fields=['stock_quantity'])
-
-            inv, _ = Inventory.objects.get_or_create(product=product)
-            inv.stock_quantity = product.stock_quantity
-            inv.save(update_fields=['stock_quantity'])
-
-            StockMovement.objects.create(
-                product=product,
-                movement_type='order_fulfilled',
-                quantity=-qty,
-                previous_stock=prev_stock,
-                new_stock=product.stock_quantity,
-                reference='CHECKOUT-AUTO',
-                performed_by=user,
-                notes='Automated stock deduction on customer order checkout',
-            )
-
-            if product.stock_quantity == 0:
-                low_stock_alerts.append((product, 'out_of_stock'))
-            elif product.stock_quantity <= product.min_stock_alert:
-                low_stock_alerts.append((product, 'low_stock'))
-
-        # Coupon calculation (backend-validated)
+        # Validate coupon BEFORE mutating any stock
         discount_amount = Decimal('0.00')
         applied_coupon = None
         if coupon_code:
             try:
                 coupon = Coupon.objects.select_for_update().get(code__iexact=coupon_code)
             except Coupon.DoesNotExist:
+                transaction.set_rollback(True)
                 return Response({'error': 'Invalid coupon code'}, status=status.HTTP_400_BAD_REQUEST)
 
             if promo_locked_coupon:
+                transaction.set_rollback(True)
                 return Response({
                     'error': f"Coupon '{coupon_code}' cannot be stacked with active sale '{locked_promo_name}'."
                 }, status=status.HTTP_400_BAD_REQUEST)
 
             valid, reason = coupon.is_valid_now(user=user, cart_items=products_for_coupon)
             if not valid:
+                transaction.set_rollback(True)
                 return Response({'error': reason}, status=status.HTTP_400_BAD_REQUEST)
             if subtotal < coupon.min_purchase:
+                transaction.set_rollback(True)
                 return Response({'error': f'Minimum order of ₹{coupon.min_purchase} required for coupon {coupon.code}'}, status=status.HTTP_400_BAD_REQUEST)
 
             calc_disc = coupon.calculate_discount(float(subtotal))
@@ -515,6 +549,35 @@ class CheckoutView(APIView):
             status=order_status,
         )
 
+        for prod, variant, qty in stock_updates:
+            prev_stock = prod.stock_quantity
+            prod.stock_quantity = max(0, prod.stock_quantity - qty)
+            prod.save(update_fields=['stock_quantity'])
+
+            if variant:
+                variant.stock_quantity = max(0, variant.stock_quantity - qty)
+                variant.save(update_fields=['stock_quantity'])
+
+            inv, _ = Inventory.objects.get_or_create(product=prod)
+            inv.stock_quantity = prod.stock_quantity
+            inv.save(update_fields=['stock_quantity'])
+
+            StockMovement.objects.create(
+                product=prod,
+                movement_type='order_fulfilled',
+                quantity=-qty,
+                previous_stock=prev_stock,
+                new_stock=prod.stock_quantity,
+                reference=order.order_number,
+                performed_by=user,
+                notes='Automated stock deduction on customer order checkout',
+            )
+
+            if prod.stock_quantity == 0:
+                low_stock_alerts.append((prod, 'out_of_stock'))
+            elif prod.stock_quantity <= prod.min_stock_alert:
+                low_stock_alerts.append((prod, 'low_stock'))
+
         for item_data in order_items_to_create:
             prod = item_data['product']
             OrderItem.objects.create(
@@ -569,7 +632,7 @@ class CheckoutView(APIView):
             notes=payment_note,
         )
 
-        cart = Cart.objects.filter(user=user).first()
+        cart = locked_cart or Cart.objects.filter(user=user).first()
         if cart:
             cart.items.all().delete()
 
@@ -731,15 +794,15 @@ class AdminOrderListView(APIView):
             for o in orders:
                 items_str = '; '.join([f"{it.quantity}x {it.product_name}" for it in o.items.all()])
                 writer.writerow([
-                    o.order_number,
+                    sanitize_csv_cell(o.order_number),
                     o.created_at.strftime('%Y-%m-%d %H:%M'),
-                    o.shipping_full_name,
-                    o.shipping_phone,
-                    items_str,
-                    o.payment_method,
-                    o.payment_status,
-                    o.status,
-                    o.shipment.status if hasattr(o, 'shipment') else 'pending',
+                    sanitize_csv_cell(o.shipping_full_name),
+                    sanitize_csv_cell(o.shipping_phone),
+                    sanitize_csv_cell(items_str),
+                    sanitize_csv_cell(o.payment_method),
+                    sanitize_csv_cell(o.payment_status),
+                    sanitize_csv_cell(o.status),
+                    sanitize_csv_cell(o.shipment.status if hasattr(o, 'shipment') else 'pending'),
                     o.grand_total,
                 ])
             return response
@@ -787,9 +850,10 @@ class AdminOrderListView(APIView):
 class AdminOrderStatusUpdateView(APIView):
     permission_classes = [CanManageOrders]
 
+    @transaction.atomic
     def put(self, request, pk):
         try:
-            order = Order.objects.get(pk=pk)
+            order = Order.objects.select_for_update().get(pk=pk)
         except Order.DoesNotExist:
             return Response({'error': 'Order not found'}, status=status.HTTP_404_NOT_FOUND)
 
@@ -797,8 +861,21 @@ class AdminOrderStatusUpdateView(APIView):
         new_payment_status = request.data.get('payment_status')
         internal_notes = request.data.get('internal_notes')
 
+        valid_statuses = dict(Order.STATUS_CHOICES)
+        valid_pay_statuses = dict(Order.PAYMENT_STATUS_CHOICES)
+
+        if new_status and new_status not in valid_statuses:
+            return Response({'error': f"Invalid order status '{new_status}'."}, status=status.HTTP_400_BAD_REQUEST)
+        if new_payment_status and new_payment_status not in valid_pay_statuses:
+            return Response({'error': f"Invalid payment status '{new_payment_status}'."}, status=status.HTTP_400_BAD_REQUEST)
+
         prev_status = order.status
         if new_status and new_status != prev_status:
+            if prev_status == 'cancelled':
+                return Response({'error': 'Cancelled orders cannot be transitioned back to active statuses.'}, status=status.HTTP_400_BAD_REQUEST)
+            if prev_status == 'delivered' and new_status == 'cancelled':
+                return Response({'error': 'Delivered orders must be processed through Returns & Refunds.'}, status=status.HTTP_400_BAD_REQUEST)
+
             order.status = new_status
             OrderStatusHistory.objects.create(
                 order=order,
@@ -809,24 +886,12 @@ class AdminOrderStatusUpdateView(APIView):
             )
 
             if new_status == 'cancelled' and prev_status != 'cancelled':
-                for it in order.items.all():
-                    if it.product:
-                        prev_s = it.product.stock_quantity
-                        it.product.stock_quantity += it.quantity
-                        it.product.save(update_fields=['stock_quantity'])
-                        inv, _ = Inventory.objects.get_or_create(product=it.product)
-                        inv.stock_quantity = it.product.stock_quantity
-                        inv.save(update_fields=['stock_quantity'])
-                        StockMovement.objects.create(
-                            product=it.product,
-                            movement_type='order_cancelled',
-                            quantity=it.quantity,
-                            previous_stock=prev_s,
-                            new_stock=it.product.stock_quantity,
-                            reference=order.order_number,
-                            performed_by=request.user,
-                            notes='Restored stock due to cancelled order',
-                        )
+                _restore_order_stock(
+                    order=order,
+                    performed_by=request.user,
+                    movement_type='order_cancelled',
+                    notes='Restored stock due to cancelled order',
+                )
                 BillingDocument.objects.get_or_create(
                     document_number=f"CRN-{order.order_number}",
                     defaults={
@@ -958,31 +1023,36 @@ class AdminReturnRequestListView(generics.ListAPIView):
 class AdminReturnRequestUpdateView(APIView):
     permission_classes = [CanManageSupport]
 
+    @transaction.atomic
     def put(self, request, pk):
         try:
-            ret = ReturnRequest.objects.get(pk=pk)
+            ret = ReturnRequest.objects.select_for_update().select_related('order').get(pk=pk)
         except ReturnRequest.DoesNotExist:
             return Response({'error': 'Return request not found'}, status=status.HTTP_404_NOT_FOUND)
 
         new_status = request.data.get('status')
         admin_notes = request.data.get('admin_notes')
 
+        if new_status and new_status not in dict(ReturnRequest.RETURN_STATUS_CHOICES):
+            return Response({'error': f"Invalid return status '{new_status}'."}, status=status.HTTP_400_BAD_REQUEST)
+
         if new_status:
             prev_ret_status = ret.status
             ret.status = new_status
             if new_status == 'refund_processed' and prev_ret_status != 'refund_processed':
-                ret.order.payment_status = 'refunded'
-                ret.order.status = 'cancelled'
-                ret.order.save()
-                if hasattr(ret.order, 'payment'):
-                    ret.order.payment.status = 'refunded'
-                    ret.order.payment.refund_status = 'processed'
-                    ret.order.payment.save()
+                order_locked = Order.objects.select_for_update().get(pk=ret.order_id)
+                order_locked.payment_status = 'refunded'
+                order_locked.status = 'cancelled'
+                order_locked.save()
+                if hasattr(order_locked, 'payment'):
+                    order_locked.payment.status = 'refunded'
+                    order_locked.payment.refund_status = 'processed'
+                    order_locked.payment.save()
 
                 Refund.objects.get_or_create(
                     return_request=ret,
                     defaults={
-                        'order': ret.order,
+                        'order': order_locked,
                         'user': ret.user,
                         'amount': ret.refund_amount,
                         'status': 'processed',
@@ -992,24 +1062,12 @@ class AdminReturnRequestUpdateView(APIView):
                     }
                 )
 
-                for it in ret.order.items.all():
-                    if it.product:
-                        prev_s = it.product.stock_quantity
-                        it.product.stock_quantity += it.quantity
-                        it.product.save(update_fields=['stock_quantity'])
-                        inv, _ = Inventory.objects.get_or_create(product=it.product)
-                        inv.stock_quantity = it.product.stock_quantity
-                        inv.save(update_fields=['stock_quantity'])
-                        StockMovement.objects.create(
-                            product=it.product,
-                            movement_type='return_restock',
-                            quantity=it.quantity,
-                            previous_stock=prev_s,
-                            new_stock=it.product.stock_quantity,
-                            reference=ret.order.order_number,
-                            performed_by=request.user,
-                            notes=f"Restocked from approved return #{ret.id}",
-                        )
+                _restore_order_stock(
+                    order=order_locked,
+                    performed_by=request.user,
+                    movement_type='return_restock',
+                    notes=f"Restocked from approved return #{ret.id}",
+                )
 
             if new_status in ['approved', 'rejected', 'refund_processed']:
                 dispatch_notification(
@@ -1178,9 +1236,10 @@ class OrderInvoiceView(APIView):
 class UserCancelOrderView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
+    @transaction.atomic
     def post(self, request, order_number):
         try:
-            order = Order.objects.get(order_number=order_number, user=request.user)
+            order = Order.objects.select_for_update().get(order_number=order_number, user=request.user)
         except Order.DoesNotExist:
             return Response({'error': 'Order not found'}, status=status.HTTP_404_NOT_FOUND)
 
@@ -1199,24 +1258,12 @@ class UserCancelOrderView(APIView):
             order.payment.status = 'refunded' if order.payment_status == 'refunded' else 'cancelled'
             order.payment.save()
 
-        for it in order.items.all():
-            if it.product:
-                prev_stock = it.product.stock_quantity
-                it.product.stock_quantity += it.quantity
-                it.product.save(update_fields=['stock_quantity'])
-                inv, _ = Inventory.objects.get_or_create(product=it.product)
-                inv.stock_quantity = it.product.stock_quantity
-                inv.save(update_fields=['stock_quantity'])
-                StockMovement.objects.create(
-                    product=it.product,
-                    movement_type='order_cancelled',
-                    quantity=it.quantity,
-                    previous_stock=prev_stock,
-                    new_stock=it.product.stock_quantity,
-                    reference=order.order_number,
-                    performed_by=request.user,
-                    notes='Stock restored after customer cancelled order',
-                )
+        _restore_order_stock(
+            order=order,
+            performed_by=request.user,
+            movement_type='order_cancelled',
+            notes='Stock restored after customer cancelled order',
+        )
 
         OrderStatusHistory.objects.create(
             order=order,
@@ -1308,21 +1355,25 @@ class BillingDocumentPrintHtmlView(APIView):
             items_html += f"""
             <tr style="border-bottom: 1px solid #e2e8f0;">
                 <td style="padding: 10px; font-size: 12px; color: #64748b;">{idx}</td>
-                <td style="padding: 10px; font-size: 12px; font-weight: bold; color: #0f172a;">{it.get('product_name', 'Item')}</td>
-                <td style="padding: 10px; font-size: 12px; font-family: monospace; color: #475569;">{it.get('hsn_code', '8518')}</td>
-                <td style="padding: 10px; font-size: 12px; text-align: center; color: #0f172a;">{it.get('quantity', 1)}</td>
+                <td style="padding: 10px; font-size: 12px; font-weight: bold; color: #0f172a;">{escape(str(it.get('product_name', 'Item')))}</td>
+                <td style="padding: 10px; font-size: 12px; font-family: monospace; color: #475569;">{escape(str(it.get('hsn_code', '8518')))}</td>
+                <td style="padding: 10px; font-size: 12px; text-align: center; color: #0f172a;">{escape(str(it.get('quantity', 1)))}</td>
                 <td style="padding: 10px; font-size: 12px; text-align: right; color: #0f172a;">₹{float(it.get('unit_price', 0)):,.2f}</td>
                 <td style="padding: 10px; font-size: 12px; text-align: right; color: #0f172a;">₹{float(it.get('taxable_value', 0)):,.2f}</td>
-                <td style="padding: 10px; font-size: 12px; text-align: right; color: #0f172a;">{it.get('tax_rate', 18)}%</td>
+                <td style="padding: 10px; font-size: 12px; text-align: right; color: #0f172a;">{escape(str(it.get('tax_rate', 18)))}%</td>
                 <td style="padding: 10px; font-size: 12px; text-align: right; font-weight: bold; color: #0f172a;">₹{float(it.get('item_total', 0)):,.2f}</td>
             </tr>
             """
+
+        safe_doc_title = escape(str(doc.get_document_type_display()))
+        safe_doc_number = escape(str(doc.document_number))
+        safe_order_number = escape(str(doc.order.order_number)) if doc.order else ''
 
         html_content = f"""<!DOCTYPE html>
         <html>
         <head>
             <meta charset="utf-8">
-            <title>{doc.get_document_type_display()} - {doc.document_number}</title>
+            <title>{safe_doc_title} - {safe_doc_number}</title>
             <style>
                 @media print {{ body {{ margin: 0; padding: 20px; }} .no-print {{ display: none !important; }} }}
                 body {{ font-family: system-ui, -apple-system, sans-serif; color: #0f172a; background: #fff; margin: 40px auto; max-width: 800px; line-height: 1.5; }}
@@ -1336,29 +1387,29 @@ class BillingDocumentPrintHtmlView(APIView):
             <div style="border: 2px solid #0f172a; border-radius: 12px; padding: 30px;">
                 <div style="display: flex; justify-content: space-between; border-bottom: 2px solid #0f172a; padding-bottom: 20px;">
                     <div>
-                        <h1 style="margin: 0; font-size: 24px; font-weight: 900;">{comp.get('name', 'TechBazaar')}</h1>
-                        <p style="margin: 2px 0; font-size: 12px; font-weight: 700; color: #b45309;">{comp.get('legal_name', 'TechBazaar Retail Private Limited')}</p>
-                        <p style="margin: 2px 0; font-size: 11px; color: #475569;">{comp.get('address', 'Bengaluru, Karnataka')}</p>
-                        <p style="margin: 2px 0; font-size: 11px; color: #475569;">Email: {comp.get('email', 'support@techbazaar.in')} | Phone: {comp.get('phone', '+91 80 4912 7000')}</p>
-                        <p style="margin: 4px 0 0 0; font-size: 11px; font-weight: bold; font-family: monospace;">GSTIN: {comp.get('gstin', '29AABCT1337M1Z5')} | PAN: {comp.get('pan', 'AABCT1337M')}</p>
+                        <h1 style="margin: 0; font-size: 24px; font-weight: 900;">{escape(str(comp.get('name', 'TechBazaar')))}</h1>
+                        <p style="margin: 2px 0; font-size: 12px; font-weight: 700; color: #b45309;">{escape(str(comp.get('legal_name', 'TechBazaar Retail Private Limited')))}</p>
+                        <p style="margin: 2px 0; font-size: 11px; color: #475569;">{escape(str(comp.get('address', 'Bengaluru, Karnataka')))}</p>
+                        <p style="margin: 2px 0; font-size: 11px; color: #475569;">Email: {escape(str(comp.get('email', 'support@techbazaar.in')))} | Phone: {escape(str(comp.get('phone', '+91 80 4912 7000')))}</p>
+                        <p style="margin: 4px 0 0 0; font-size: 11px; font-weight: bold; font-family: monospace;">GSTIN: {escape(str(comp.get('gstin', '29AABCT1337M1Z5')))} | PAN: {escape(str(comp.get('pan', 'AABCT1337M')))}</p>
                     </div>
                     <div style="text-align: right;">
-                        <span style="display: inline-block; background: #FFBE00; color: #000; font-weight: 900; font-size: 13px; padding: 4px 12px; border-radius: 6px; text-transform: uppercase;">{doc.get_document_type_display()}</span>
-                        <p style="margin: 8px 0 2px 0; font-size: 13px; font-weight: 800; font-family: monospace;">Doc #: {doc.document_number}</p>
+                        <span style="display: inline-block; background: #FFBE00; color: #000; font-weight: 900; font-size: 13px; padding: 4px 12px; border-radius: 6px; text-transform: uppercase;">{safe_doc_title}</span>
+                        <p style="margin: 8px 0 2px 0; font-size: 13px; font-weight: 800; font-family: monospace;">Doc #: {safe_doc_number}</p>
                         <p style="margin: 2px 0; font-size: 11px; color: #475569;">Date: {doc.issued_at.strftime('%d-%b-%Y')}</p>
-                        {f"<p style='margin: 2px 0; font-size: 11px; font-family: monospace;'>Order #: {doc.order.order_number}</p>" if doc.order else ""}
+                        {f"<p style='margin: 2px 0; font-size: 11px; font-family: monospace;'>Order #: {safe_order_number}</p>" if safe_order_number else ""}
                     </div>
                 </div>
                 <div style="display: flex; justify-content: space-between; margin-top: 20px; font-size: 12px;">
                     <div style="width: 48%;">
                         <strong style="text-transform: uppercase; color: #64748b; font-size: 10px;">Billed To / Customer:</strong>
-                        <p style="margin: 4px 0; font-size: 13px; font-weight: 800;">{cust.get('name', 'Customer')}</p>
-                        <p style="margin: 2px 0; color: #334155;">{cust.get('billing_address', '')}</p>
-                        <p style="margin: 2px 0; color: #334155;">Phone: {cust.get('phone', 'N/A')}</p>
+                        <p style="margin: 4px 0; font-size: 13px; font-weight: 800;">{escape(str(cust.get('name', 'Customer')))}</p>
+                        <p style="margin: 2px 0; color: #334155;">{escape(str(cust.get('billing_address', '')))}</p>
+                        <p style="margin: 2px 0; color: #334155;">Phone: {escape(str(cust.get('phone', 'N/A')))}</p>
                     </div>
                     <div style="width: 48%; text-align: right;">
                         <strong style="text-transform: uppercase; color: #64748b; font-size: 10px;">Shipment & Supply Details:</strong>
-                        <p style="margin: 4px 0; color: #334155;">Place of Supply: <strong>{cust.get('state', 'Karnataka')}</strong></p>
+                        <p style="margin: 4px 0; color: #334155;">Place of Supply: <strong>{escape(str(cust.get('state', 'Karnataka')))}</strong></p>
                         <p style="margin: 2px 0; color: #334155;">Supply Type: <strong>{'Inter-State (IGST 18%)' if cust.get('is_interstate') else 'Intra-State (CGST 9% + SGST 9%)'}</strong></p>
                     </div>
                 </div>

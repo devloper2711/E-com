@@ -1,10 +1,12 @@
 import uuid
+from django.db import transaction
 from django.db.models import Q, Sum
 from django.db.models.functions import Coalesce
-from rest_framework import generics, permissions, status
+from rest_framework import generics, permissions, serializers as drf_serializers, status
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework.parsers import MultiPartParser, FormParser, JSONParser
+from config.utils import validate_uploaded_image, parse_bool, parse_int
 from .models import Product, ProductImage, ProductSpecification, ProductVariant
 from .serializers import (
     ProductListSerializer,
@@ -153,7 +155,9 @@ class ProductSuggestionsView(APIView):
                     'price': float(p.discounted_price or p.original_price),
                     'original_price': float(p.original_price),
                     'discount_percentage': p.discount_percentage,
-                    'image': (p.images.filter(is_primary=True).first() or p.images.first()).effective_url if p.images.exists() else '',
+                    'image': (
+                        lambda imgs: (next((img for img in imgs if img.is_primary), None) or imgs[0]).effective_url if imgs else ''
+                    )(list(p.images.all())),
                 }
                 for p in products
             ],
@@ -357,33 +361,35 @@ class ProductImageUploadView(APIView):
         image_file = request.FILES.get('image_file')
         image_url = request.data.get('image_url', '')
         alt_text = request.data.get('alt_text', product.name)
-        display_order = int(request.data.get('display_order', product.images.count()))
-        is_primary_raw = request.data.get('is_primary', False)
-        is_primary = is_primary_raw if isinstance(is_primary_raw, bool) else str(is_primary_raw).lower() in ['true', '1']
+        try:
+            display_order = parse_int(request.data.get('display_order', product.images.count()), 'display_order', min_val=0)
+        except ValueError as exc:
+            return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        is_primary = parse_bool(request.data.get('is_primary', False), default=False)
 
         if not image_file and not image_url:
             return Response({'error': 'Please provide either an image_file upload or an image_url'}, status=status.HTTP_400_BAD_REQUEST)
 
         if image_file:
-            allowed_extensions = ['jpg', 'jpeg', 'png', 'webp']
-            ext = image_file.name.split('.')[-1].lower()
-            if ext not in allowed_extensions:
-                return Response({'error': f'Unsupported file format .{ext}. Allowed: {allowed_extensions}'}, status=status.HTTP_400_BAD_REQUEST)
-            max_size = 5 * 1024 * 1024
-            if image_file.size > max_size:
-                return Response({'error': 'File size exceeds limit of 5MB'}, status=status.HTTP_400_BAD_REQUEST)
+            try:
+                validate_uploaded_image(image_file)
+            except drf_serializers.ValidationError as exc:
+                detail = exc.detail[0] if isinstance(exc.detail, list) else exc.detail
+                return Response({'error': str(detail)}, status=status.HTTP_400_BAD_REQUEST)
 
-        if is_primary:
-            product.images.update(is_primary=False)
+        with transaction.atomic():
+            has_images = product.images.exists()
+            if is_primary:
+                product.images.update(is_primary=False)
 
-        img = ProductImage.objects.create(
-            product=product,
-            image_file=image_file,
-            image_url=image_url if not image_file else '',
-            alt_text=alt_text,
-            display_order=display_order,
-            is_primary=is_primary or (product.images.count() == 0),
-        )
+            img = ProductImage.objects.create(
+                product=product,
+                image_file=image_file,
+                image_url=image_url if not image_file else '',
+                alt_text=alt_text,
+                display_order=display_order,
+                is_primary=is_primary or (not has_images),
+            )
 
         log_action(request.user, 'UPLOAD_IMAGE', 'Products', product.id, product.name, f"Added image ID {img.id}", request)
         return Response(ProductImageSerializer(img).data, status=status.HTTP_201_CREATED)
@@ -407,17 +413,23 @@ class ProductImageDetailView(APIView):
         except ProductImage.DoesNotExist:
             return Response({'error': 'Image not found'}, status=status.HTTP_404_NOT_FOUND)
 
-        is_primary = request.data.get('is_primary')
+        raw_is_primary = request.data.get('is_primary')
         display_order = request.data.get('display_order')
         alt_text = request.data.get('alt_text')
 
-        if is_primary is not None:
-            if is_primary:
+        if raw_is_primary is not None:
+            parsed_primary = parse_bool(raw_is_primary, default=None)
+            if parsed_primary is None:
+                return Response({'error': 'Invalid boolean for is_primary.'}, status=status.HTTP_400_BAD_REQUEST)
+            if parsed_primary:
                 ProductImage.objects.filter(product_id=pk).update(is_primary=False)
-            img.is_primary = bool(is_primary)
+            img.is_primary = parsed_primary
 
         if display_order is not None:
-            img.display_order = int(display_order)
+            try:
+                img.display_order = parse_int(display_order, 'display_order', min_val=0)
+            except ValueError as exc:
+                return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 
         if alt_text is not None:
             img.alt_text = alt_text

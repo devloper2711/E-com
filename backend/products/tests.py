@@ -120,3 +120,21 @@ class CatalogProductTests(APITestCase):
         self.assertEqual(cat_del.status_code, status.HTTP_400_BAD_REQUEST)
         brand_del = self.client.delete(f'/api/brands/{self.brand.id}/')
         self.assertEqual(brand_del.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_invalid_image_upload_rejected(self):
+        self.client.force_authenticate(user=self.admin)
+        bad_png = SimpleUploadedFile('spoofed.png', b'not a real png image', content_type='image/png')
+        res1 = self.client.post(
+            f'/api/products/admin/{self.product.id}/upload-image/',
+            {'image_file': bad_png},
+            format='multipart',
+        )
+        self.assertEqual(res1.status_code, status.HTTP_400_BAD_REQUEST)
+
+        bad_ext = SimpleUploadedFile('payload.exe', b'MZ...', content_type='application/octet-stream')
+        res2 = self.client.post(
+            f'/api/products/admin/{self.product.id}/upload-image/',
+            {'image_file': bad_ext},
+            format='multipart',
+        )
+        self.assertEqual(res2.status_code, status.HTTP_400_BAD_REQUEST)

@@ -2,6 +2,7 @@ import hmac
 import hashlib
 import uuid
 from django.conf import settings
+from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 from rest_framework import serializers, generics, permissions, status
@@ -14,7 +15,7 @@ from orders.views import is_online_gateway_configured
 from dashboard.models import WebsiteSetting
 from dashboard.notifications import dispatch_notification
 from accounts.audit import log_action
-from accounts.permissions import CanManageOrders, IsSuperAdminUser
+from accounts.permissions import CanManageOrders, IsAdminOrViewer, IsSuperAdminUser
 
 
 class PaymentTransactionSerializer(serializers.ModelSerializer):
@@ -73,7 +74,7 @@ class PaymentGatewayStatusView(APIView):
 
 
 class AdminPaymentListView(generics.ListAPIView):
-    permission_classes = [permissions.IsAdminUser | CanManageOrders | IsSuperAdminUser]
+    permission_classes = [IsAdminOrViewer]
     serializer_class = PaymentSerializer
 
     def get_queryset(self):
@@ -96,11 +97,12 @@ class AdminPaymentListView(generics.ListAPIView):
 
 
 class AdminPaymentStatusUpdateView(APIView):
-    permission_classes = [permissions.IsAdminUser | CanManageOrders | IsSuperAdminUser]
+    permission_classes = [CanManageOrders | IsSuperAdminUser]
 
+    @transaction.atomic
     def put(self, request, pk):
         try:
-            payment = Payment.objects.select_related('order', 'order__user').get(pk=pk)
+            payment = Payment.objects.select_for_update().select_related('order', 'order__user').get(pk=pk)
         except Payment.DoesNotExist:
             return Response({'error': 'Payment record not found'}, status=status.HTTP_404_NOT_FOUND)
 
@@ -207,6 +209,7 @@ class RazorpayCreateOrderView(APIView):
 class RazorpayVerifyPaymentView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
+    @transaction.atomic
     def post(self, request):
         setting = WebsiteSetting.objects.first()
         if not is_online_gateway_configured(setting):
@@ -224,10 +227,18 @@ class RazorpayVerifyPaymentView(APIView):
             return Response({'error': 'Missing required payment verification parameters'}, status=status.HTTP_400_BAD_REQUEST)
 
         try:
-            order = Order.objects.get(order_number=order_number, user=request.user)
-            payment = Payment.objects.get(order=order)
+            order = Order.objects.select_for_update().get(order_number=order_number, user=request.user)
+            payment = Payment.objects.select_for_update().get(order=order)
         except (Order.DoesNotExist, Payment.DoesNotExist):
             return Response({'error': 'Order or payment record not found'}, status=status.HTTP_404_NOT_FOUND)
+
+        if payment.status in ('paid', 'completed') or order.payment_status == 'paid':
+            return Response({
+                'message': 'Payment already verified.',
+                'order_number': order.order_number,
+                'payment_status': order.payment_status,
+                'transaction_id': payment.transaction_id,
+            })
 
         key_secret = getattr(settings, 'RAZORPAY_KEY_SECRET', '').strip() or setting.razorpay_key_secret
         msg = f"{razorpay_order_id}|{razorpay_payment_id}".encode()
@@ -345,13 +356,20 @@ class RazorpayWebhookView(APIView):
 
 
 class AdminRefundPaymentView(APIView):
-    permission_classes = [permissions.IsAdminUser | CanManageOrders | IsSuperAdminUser]
+    permission_classes = [CanManageOrders | IsSuperAdminUser]
 
+    @transaction.atomic
     def post(self, request, pk):
         try:
-            payment = Payment.objects.select_related('order', 'order__user').get(pk=pk)
+            payment = Payment.objects.select_for_update().select_related('order', 'order__user').get(pk=pk)
+            order = Order.objects.select_for_update().get(pk=payment.order_id)
         except Payment.DoesNotExist:
             return Response({'error': 'Payment record not found'}, status=status.HTTP_404_NOT_FOUND)
+
+        if payment.status == 'refunded' or payment.refund_status == 'processed':
+            return Response({'error': 'Payment has already been refunded.'}, status=status.HTTP_400_BAD_REQUEST)
+        if payment.status not in ('paid', 'completed'):
+            return Response({'error': 'Only paid payments can be refunded.'}, status=status.HTTP_400_BAD_REQUEST)
 
         refund_reason = request.data.get('reason', 'Customer requested return / cancellation')
         refund_id = f"RFND-{uuid.uuid4().hex[:10].upper()}"
@@ -362,7 +380,6 @@ class AdminRefundPaymentView(APIView):
         payment.notes = (payment.notes + f" | Refund processed: {refund_reason} (ID: {refund_id})").strip(' |')
         payment.save()
 
-        order = payment.order
         order.payment_status = 'refunded'
         order.status = 'cancelled'
         order.save(update_fields=['payment_status', 'status'])

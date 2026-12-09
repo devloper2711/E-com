@@ -9,6 +9,8 @@ from products.models import Product, ProductVariant
 from coupons.models import Coupon
 from dashboard.models import WebsiteSetting
 from inventory.models import StockMovement
+from cart.models import Cart, CartItem
+from orders.models import BillingDocument, Order
 
 
 class CartCheckoutOrderWorkflowTests(APITestCase):
@@ -198,3 +200,113 @@ class CartCheckoutOrderWorkflowTests(APITestCase):
         self.assertEqual(can.status_code, status.HTTP_200_OK)
         self.product.refresh_from_db()
         self.assertEqual(self.product.stock_quantity, 10)
+
+    def _checkout_payload(self, **overrides):
+        data = {
+            'full_name': 'Shopper One',
+            'phone': '+919876543210',
+            'street_address': '42 MG Road',
+            'city': 'Mumbai',
+            'state': 'Maharashtra',
+            'postal_code': '400001',
+            'payment_method': 'cod',
+        }
+        data.update(overrides)
+        return data
+
+    def test_checkout_atomic_rollback_on_invalid_coupon_and_second_item_stock(self):
+        self.client.force_authenticate(user=self.user1)
+        product2 = Product.objects.create(
+            name='boAt Bassheads',
+            brand=self.brand,
+            category=self.category,
+            sku='BOAT-BH-01',
+            description='Wired earphones',
+            original_price=Decimal('1000.00'),
+            discounted_price=Decimal('500.00'),
+            discount_percentage=50,
+            stock_quantity=5,
+            status='published',
+            is_active=True,
+        )
+        self.client.post('/api/cart/add/', {'product_id': self.product.id, 'quantity': 2}, format='json')
+        self.client.post('/api/cart/add/', {'product_id': product2.id, 'quantity': 3}, format='json')
+
+        # Invalid coupon must fail and roll back cleanly without touching stock
+        bad_coupon = self.client.post('/api/orders/checkout/', self._checkout_payload(coupon_code='NOPE999'), format='json')
+        self.assertEqual(bad_coupon.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(Order.objects.count(), 0)
+        self.product.refresh_from_db()
+        self.assertEqual(self.product.stock_quantity, 10)
+
+        # Reduce second item stock below cart qty so 2nd item fails mid-checkout -> 1st item stock rolls back
+        product2.stock_quantity = 1
+        product2.save(update_fields=['stock_quantity'])
+        res = self.client.post('/api/orders/checkout/', self._checkout_payload(), format='json')
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(Order.objects.count(), 0)
+        self.product.refresh_from_db()
+        product2.refresh_from_db()
+        self.assertEqual(self.product.stock_quantity, 10)
+        self.assertEqual(product2.stock_quantity, 1)
+
+    def test_duplicate_cart_lines_aggregated_and_variant_restore_and_status_guard(self):
+        cart, _ = Cart.objects.get_or_create(user=self.user1)
+        CartItem.objects.create(cart=cart, product=self.product, quantity=6)
+        CartItem.objects.create(cart=cart, product=self.product, quantity=5)
+
+        self.client.force_authenticate(user=self.user1)
+        res = self.client.post('/api/orders/checkout/', self._checkout_payload(), format='json')
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+        self.product.refresh_from_db()
+        self.assertEqual(self.product.stock_quantity, 10)
+
+        # Replace cart with valid variant purchase, checkout, cancel, and test status transition guard
+        cart.items.all().delete()
+        CartItem.objects.create(cart=cart, product=self.product, variant=self.variant, quantity=2)
+        chk = self.client.post('/api/orders/checkout/', self._checkout_payload(), format='json')
+        self.assertEqual(chk.status_code, status.HTTP_201_CREATED)
+        order_num = chk.data['order']['order_number']
+        order_id = chk.data['order']['id']
+
+        self.product.refresh_from_db()
+        self.variant.refresh_from_db()
+        self.assertEqual(self.product.stock_quantity, 8)
+        self.assertEqual(self.variant.stock_quantity, 3)
+
+        can = self.client.post(f"/api/orders/detail/{order_num}/cancel/")
+        self.assertEqual(can.status_code, status.HTTP_200_OK)
+        self.product.refresh_from_db()
+        self.variant.refresh_from_db()
+        self.assertEqual(self.product.stock_quantity, 10)
+        self.assertEqual(self.variant.stock_quantity, 5)
+
+        # Admin cannot transition a cancelled order to delivered
+        self.client.force_authenticate(user=self.admin)
+        bad_trans = self.client.put(f"/api/orders/admin/{order_id}/status/", {'status': 'delivered'}, format='json')
+        self.assertEqual(bad_trans.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_billing_html_xss_escaped_and_csv_formula_sanitized(self):
+        self.client.force_authenticate(user=self.user1)
+        self.client.post('/api/cart/add/', {'product_id': self.product.id, 'quantity': 1}, format='json')
+        chk = self.client.post(
+            '/api/orders/checkout/',
+            self._checkout_payload(full_name='=cmd|<script>alert(1)</script>'),
+            format='json',
+        )
+        self.assertEqual(chk.status_code, status.HTTP_201_CREATED)
+        order_id = chk.data['order']['id']
+
+        doc = BillingDocument.objects.filter(order_id=order_id).first()
+        self.assertIsNotNone(doc)
+        html_res = self.client.get(f"/api/orders/documents/{doc.document_number}/print/")
+        self.assertEqual(html_res.status_code, status.HTTP_200_OK)
+        body = html_res.content.decode('utf-8')
+        self.assertNotIn('<script>alert(1)</script>', body)
+        self.assertIn('&lt;script&gt;alert(1)&lt;/script&gt;', body)
+
+        self.client.force_authenticate(user=self.admin)
+        csv_res = self.client.get('/api/orders/admin/all/?export=csv')
+        self.assertEqual(csv_res.status_code, status.HTTP_200_OK)
+        csv_text = csv_res.content.decode('utf-8')
+        self.assertIn("'=cmd|", csv_text)

@@ -1,4 +1,6 @@
 from django.contrib.auth.models import User
+from django.core import mail
+from django.test import override_settings
 from rest_framework import status
 from rest_framework.test import APITestCase
 from accounts.models import CustomerProfile, Address
@@ -151,3 +153,47 @@ class AccountsAndSecurityTests(APITestCase):
         self.client.credentials(HTTP_AUTHORIZATION=f'Bearer {str(token)}')
         res = self.client.get('/api/accounts/profile/')
         self.assertEqual(res.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_weak_password_untrusted_reset_origin_and_self_protection(self):
+        # Weak numeric password rejected by Django password validators
+        weak = self.client.post('/api/accounts/register/', {
+            'username': 'weakuser',
+            'email': 'weak@example.com',
+            'password': '123456',
+        }, format='json')
+        self.assertEqual(weak.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # Untrusted Origin header must not poison password reset link
+        with override_settings(
+            DEBUG=True,
+            EMAIL_HOST='smtp.example.com',
+            EMAIL_HOST_USER='noreply@techbazaar.in',
+            EMAIL_HOST_PASSWORD='secret',
+            EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend',
+        ):
+            rst = self.client.post(
+                '/api/accounts/password-reset/',
+                {'email': self.customer.email},
+                format='json',
+                HTTP_ORIGIN='https://evil.attacker.example',
+            )
+            self.assertEqual(rst.status_code, status.HTTP_200_OK)
+            if 'dev_reset_link' in rst.data:
+                self.assertNotIn('evil.attacker.example', rst.data['dev_reset_link'])
+            self.assertEqual(len(mail.outbox), 1)
+            self.assertNotIn('evil.attacker.example', mail.outbox[0].body)
+
+        # Admin cannot demote self, deactivate self, or assign invalid role
+        self.client.force_authenticate(user=self.admin_user)
+        self.assertEqual(
+            self.client.put(f'/api/accounts/admin/customers/{self.admin_user.id}/', {'role': 'customer'}, format='json').status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+        self.assertEqual(
+            self.client.put(f'/api/accounts/admin/customers/{self.admin_user.id}/', {'is_active': False}, format='json').status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+        self.assertEqual(
+            self.client.put(f'/api/accounts/admin/customers/{self.customer.id}/', {'role': 'invalid_role'}, format='json').status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
