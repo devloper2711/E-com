@@ -20,8 +20,18 @@ export const toArray = (payload) => {
   return [];
 };
 
+export const FALLBACK_MEDIA_IMAGE =
+  'https://images.unsplash.com/photo-1505740420928-5e560c06d30e?w=600&auto=format&fit=crop&q=80';
+
+export const handleImageError = (e) => {
+  const img = e?.currentTarget;
+  if (!img || img.dataset.fallbackApplied) return;
+  img.dataset.fallbackApplied = '1';
+  img.src = FALLBACK_MEDIA_IMAGE;
+};
+
 export const resolveMediaUrl = (url) => {
-  if (!url) return 'https://images.unsplash.com/photo-1505740420928-5e560c06d30e?w=600&auto=format&fit=crop&q=80';
+  if (!url) return FALLBACK_MEDIA_IMAGE;
   if (url.startsWith('http://') || url.startsWith('https://') || url.startsWith('data:')) {
     return url;
   }

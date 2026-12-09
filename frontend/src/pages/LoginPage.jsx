@@ -11,6 +11,7 @@ const LoginPage = () => {
   const googleBtnRef = useRef(null);
 
   const from = location.state?.from?.pathname || '/';
+  const noticeMsg = location.state?.notice || '';
 
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -147,7 +148,14 @@ const LoginPage = () => {
             </p>
           </div>
 
-          {errorMsg && (
+          {noticeMsg && (
+          <div role="status" aria-live="polite" className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold rounded-xl flex items-center gap-2">
+            <ShieldCheck className="w-4 h-4 text-emerald-600 flex-shrink-0" aria-hidden="true" />
+            <span>{noticeMsg}</span>
+          </div>
+        )}
+
+        {errorMsg && (
             <div role="alert" aria-live="polite" className="p-3 bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold rounded-xl flex items-center gap-2">
               <AlertCircle className="w-4 h-4 text-rose-600 flex-shrink-0" aria-hidden="true" />
               <span>{errorMsg}</span>
@@ -254,6 +262,13 @@ const LoginPage = () => {
           <h1 className="text-2xl font-black text-slate-900">Sign In</h1>
           <p className="text-xs text-slate-500">Access your TechBazaar orders, wishlist, and saved cart</p>
         </div>
+
+        {noticeMsg && (
+          <div role="status" aria-live="polite" className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold rounded-xl flex items-center gap-2">
+            <ShieldCheck className="w-4 h-4 text-emerald-600 flex-shrink-0" aria-hidden="true" />
+            <span>{noticeMsg}</span>
+          </div>
+        )}
 
         {errorMsg && (
           <div role="alert" aria-live="polite" className="p-3 bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold rounded-xl flex items-center gap-2">

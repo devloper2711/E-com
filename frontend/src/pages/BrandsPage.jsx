@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowRight, AlertCircle } from 'lucide-react';
-import api, { resolveMediaUrl, toArray } from '../api/axios';
+import api, { resolveMediaUrl, handleImageError, toArray } from '../api/axios';
 
 const BrandsPage = () => {
   const [brands, setBrands] = useState([]);
@@ -59,7 +59,7 @@ const BrandsPage = () => {
             >
               <div className="h-20 flex items-center justify-center w-full mb-3">
                 {b.effective_logo || b.logo ? (
-                  <img src={resolveMediaUrl(b.effective_logo || b.logo)} alt={b.name} className="max-h-14 max-w-[120px] object-contain group-hover:scale-105 transition-transform" />
+                  <img src={resolveMediaUrl(b.effective_logo || b.logo)} alt={b.name} onError={handleImageError} className="max-h-14 max-w-[120px] object-contain group-hover:scale-105 transition-transform" />
                 ) : (
                   <div className="w-14 h-14 rounded-2xl bg-slate-100 flex items-center justify-center font-black text-xl text-slate-700">
                     {b.name.substring(0, 2).toUpperCase()}

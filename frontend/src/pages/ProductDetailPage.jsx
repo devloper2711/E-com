@@ -17,7 +17,7 @@ import {
   Edit2,
   Trash2
 } from 'lucide-react';
-import api, { resolveMediaUrl, toArray } from '../api/axios';
+import api, { resolveMediaUrl, handleImageError, toArray } from '../api/axios';
 import { useCart } from '../context/CartContext';
 import { useWishlist } from '../context/WishlistContext';
 import { useAuth } from '../context/AuthContext';
@@ -328,6 +328,7 @@ const ProductDetailPage = () => {
             <img
               src={selectedImage}
               alt={product.name}
+              onError={handleImageError}
               style={isZooming ? { transformOrigin: zoomOrigin, transform: 'scale(1.65)' } : undefined}
               className="w-full h-full object-contain transition-transform duration-150"
             />
@@ -349,7 +350,7 @@ const ProductDetailPage = () => {
                       selectedImage === resolved ? 'border-[#FFBE00] shadow' : 'border-slate-200 hover:border-slate-300'
                     }`}
                   >
-                    <img src={resolved} alt={img.alt_text || ''} loading="lazy" className="w-full h-full object-contain" />
+                    <img src={resolved} alt={img.alt_text || ''} onError={handleImageError} loading="lazy" className="w-full h-full object-contain" />
                   </button>
                 );
               })}

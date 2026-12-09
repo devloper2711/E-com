@@ -73,12 +73,29 @@ class AccountsAndSecurityTests(APITestCase):
         self.assertEqual(upd.status_code, status.HTTP_200_OK)
         self.assertEqual(upd.data['first_name'], 'NehaUpdated')
 
-        # Change password
+        # Change password (confirm required & invalidates previous sessions)
         chg = self.client.post('/api/accounts/change-password/', {
             'current_password': 'StrongPassword@123',
             'new_password': 'EvenStronger@456',
+            'confirm_password': 'EvenStronger@456',
         }, format='json')
         self.assertEqual(chg.status_code, status.HTTP_200_OK)
+        self.assertTrue(chg.data.get('reauth_required'))
+
+        # Old access and refresh tokens must be rejected after password change
+        self.assertEqual(self.client.get('/api/accounts/profile/').status_code, status.HTTP_401_UNAUTHORIZED)
+        self.assertEqual(
+            self.client.post('/api/accounts/refresh/', {'refresh': refresh}, format='json').status_code,
+            status.HTTP_401_UNAUTHORIZED,
+        )
+
+        # Re-login with new password succeeds
+        relogin = self.client.post('/api/accounts/login/', {
+            'username': 'newbuyer',
+            'password': 'EvenStronger@456',
+        }, format='json')
+        self.assertEqual(relogin.status_code, status.HTTP_200_OK)
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {relogin.data['access']}")
 
         # Logout
         out = self.client.post('/api/accounts/logout/')
@@ -196,4 +213,20 @@ class AccountsAndSecurityTests(APITestCase):
         self.assertEqual(
             self.client.put(f'/api/accounts/admin/customers/{self.customer.id}/', {'role': 'invalid_role'}, format='json').status_code,
             status.HTTP_400_BAD_REQUEST,
+        )
+
+        # Password confirmation mismatch is rejected
+        self.client.force_authenticate(user=self.customer)
+        mismatch = self.client.post('/api/accounts/change-password/', {
+            'current_password': 'CustPass@123',
+            'new_password': 'BrandNewPass@789',
+            'confirm_password': 'DifferentPass@789',
+        }, format='json')
+        self.assertEqual(mismatch.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # Non-superuser staff cannot modify or reset Super Admin
+        self.client.force_authenticate(user=self.prod_mgr)
+        self.assertEqual(
+            self.client.put(f'/api/accounts/admin/customers/{self.admin_user.id}/', {'role': 'customer'}, format='json').status_code,
+            status.HTTP_403_FORBIDDEN,
         )

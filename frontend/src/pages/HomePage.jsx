@@ -17,7 +17,7 @@ import {
   Percent,
   AlertCircle
 } from 'lucide-react';
-import api, { resolveMediaUrl, toArray, API_BASE_URL } from '../api/axios';
+import api, { resolveMediaUrl, handleImageError, toArray, API_BASE_URL } from '../api/axios';
 import { useAuth } from '../context/AuthContext';
 import ProductCard from '../components/ProductCard';
 
@@ -173,6 +173,7 @@ const HomePage = () => {
               <img
                 src={resolveMediaUrl(activeBanner?.image || activeBanner?.image_url)}
                 alt={activeBanner?.title || 'TechBazaar Flagship Showcase'}
+                onError={handleImageError}
                 fetchPriority="high"
                 className="w-full h-full object-contain drop-shadow-2xl hover:scale-105 transition-transform duration-500"
               />

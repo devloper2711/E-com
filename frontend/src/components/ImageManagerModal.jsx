@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Upload, Link as LinkIcon, Trash2, Star, Check, AlertCircle, ArrowUp, ArrowDown } from 'lucide-react';
-import api, { resolveMediaUrl } from '../api/axios';
+import api, { resolveMediaUrl, handleImageError } from '../api/axios';
 
 const ImageManagerModal = ({ product, isOpen, onClose, onImagesUpdated }) => {
   const [uploadMode, setUploadMode] = useState('url'); // 'url' or 'file'
@@ -128,6 +128,7 @@ const ImageManagerModal = ({ product, isOpen, onClose, onImagesUpdated }) => {
                 <img
                   src={resolveMediaUrl(img.url || img.image_url)}
                   alt={img.alt_text}
+                  onError={handleImageError}
                   className="w-full h-24 object-contain mx-auto"
                 />
 

@@ -1,12 +1,13 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { User, MapPin, Plus, Trash2, Edit2, Check, ShieldCheck, Lock, Clock, Heart, ShoppingBag, Package, AlertTriangle } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import api, { resolveMediaUrl, toArray } from '../api/axios';
+import api, { resolveMediaUrl, handleImageError, toArray } from '../api/axios';
 import ProductCard from '../components/ProductCard';
 
 const ProfilePage = () => {
   const { user, updateProfile, changePassword, mustChangePassword } = useAuth();
+  const navigate = useNavigate();
 
   const [firstName, setFirstName] = useState(user?.first_name || '');
   const [lastName, setLastName] = useState(user?.last_name || '');
@@ -18,6 +19,7 @@ const ProfilePage = () => {
   // Security / Change password
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [pwdMsg, setPwdMsg] = useState('');
   const [pwdErr, setPwdErr] = useState('');
 
@@ -86,11 +88,23 @@ const ProfilePage = () => {
     e.preventDefault();
     setPwdMsg('');
     setPwdErr('');
+    if (newPassword !== confirmPassword) {
+      setPwdErr('New password and confirm password do not match.');
+      return;
+    }
     try {
-      const res = await changePassword(currentPassword, newPassword);
-      setPwdMsg(res.message || 'Password updated successfully.');
+      const res = await changePassword(currentPassword, newPassword, confirmPassword);
       setCurrentPassword('');
       setNewPassword('');
+      setConfirmPassword('');
+      if (res.reauth_required) {
+        navigate('/login', {
+          replace: true,
+          state: { notice: res.message || 'Password updated. Please sign in again with your new password.' },
+        });
+        return;
+      }
+      setPwdMsg(res.message || 'Password updated successfully.');
     } catch (err) {
       setPwdErr(err.response?.data?.error || 'Failed to update password.');
     }
@@ -198,7 +212,7 @@ const ProfilePage = () => {
         <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-4">
           <div className="flex items-center space-x-3 pb-3 border-b border-slate-100">
             {avatar ? (
-              <img src={resolveMediaUrl(avatar)} alt="Profile" className="w-12 h-12 rounded-full object-cover border border-[#FFBE00]" />
+              <img src={resolveMediaUrl(avatar)} alt="Profile" onError={handleImageError} className="w-12 h-12 rounded-full object-cover border border-[#FFBE00]" />
             ) : (
               <div className="w-12 h-12 rounded-full bg-[#FFFBEB] text-[#B48200] border border-[#FFBE00] flex items-center justify-center font-bold">
                 <User className="w-6 h-6" />
@@ -285,10 +299,23 @@ const ProfilePage = () => {
                 id="sec-new-pwd"
                 type="password"
                 autoComplete="new-password"
-                minLength={6}
+                minLength={8}
                 required
                 value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}
+                className="w-full text-xs p-2.5 border border-slate-300 rounded-xl outline-none focus:border-[#FFBE00]"
+              />
+            </div>
+            <div>
+              <label htmlFor="sec-confirm-pwd" className="block text-xs font-semibold text-slate-700 mb-1">Confirm New Password</label>
+              <input
+                id="sec-confirm-pwd"
+                type="password"
+                autoComplete="new-password"
+                minLength={8}
+                required
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
                 className="w-full text-xs p-2.5 border border-slate-300 rounded-xl outline-none focus:border-[#FFBE00]"
               />
             </div>

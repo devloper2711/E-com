@@ -91,12 +91,19 @@ export const AuthProvider = ({ children }) => {
     return userData;
   };
 
-  const changePassword = async (currentPassword, newPassword) => {
+  const changePassword = async (currentPassword, newPassword, confirmPassword) => {
     const res = await api.post('accounts/change-password/', {
       current_password: currentPassword,
       new_password: newPassword,
+      confirm_password: confirmPassword ?? newPassword,
     });
-    if (res.data.user) {
+    if (res.data.reauth_required) {
+      localStorage.removeItem('access_token');
+      localStorage.removeItem('refresh_token');
+      localStorage.removeItem('user');
+      setToken(null);
+      setUser(null);
+    } else if (res.data.user) {
       setUser(res.data.user);
       localStorage.setItem('user', JSON.stringify(res.data.user));
     }

@@ -4,7 +4,7 @@ import { Heart, Star, ShoppingCart, Check, AlertCircle, Eye, X, ShieldCheck } fr
 import { useCart } from '../context/CartContext';
 import { useWishlist } from '../context/WishlistContext';
 import { useAuth } from '../context/AuthContext';
-import { resolveMediaUrl } from '../api/axios';
+import { resolveMediaUrl, handleImageError } from '../api/axios';
 
 const QuickViewDialog = ({
   dialogRef,
@@ -45,7 +45,7 @@ const QuickViewDialog = ({
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 items-center">
         <div className="aspect-square bg-slate-50 rounded-2xl p-5 flex items-center justify-center border border-slate-100">
-          <img src={primaryImg} alt={product.name} className="w-full h-full object-contain" />
+          <img src={primaryImg} alt={product.name} onError={handleImageError} className="w-full h-full object-contain" />
         </div>
         <div className="space-y-3">
           <div className="flex items-center gap-2">
@@ -198,7 +198,7 @@ const ProductCard = ({ product, viewMode = 'grid' }) => {
                 {discountPct}% OFF
               </span>
             )}
-            <img src={primaryImg} alt={product.name} loading="lazy" className="w-full h-full object-contain" />
+            <img src={primaryImg} alt={product.name} onError={handleImageError} loading="lazy" className="w-full h-full object-contain" />
           </Link>
 
           <div className="flex-1 min-w-0 space-y-2">
@@ -325,6 +325,7 @@ const ProductCard = ({ product, viewMode = 'grid' }) => {
           <img
             src={primaryImg}
             alt={product.name}
+            onError={handleImageError}
             className="w-full h-full object-contain group-hover:scale-105 transition-transform duration-500"
             loading="lazy"
           />

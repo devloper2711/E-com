@@ -17,10 +17,12 @@ from django.utils.http import urlsafe_base64_encode, urlsafe_base64_decode
 from rest_framework import status, permissions, generics
 from rest_framework.views import APIView
 from rest_framework.response import Response
+from rest_framework_simplejwt.exceptions import InvalidToken
 from rest_framework_simplejwt.tokens import RefreshToken
-from rest_framework_simplejwt.views import TokenObtainPairView
-from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
+from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
+from rest_framework_simplejwt.serializers import TokenObtainPairSerializer, TokenRefreshSerializer
 
+from .authentication import get_password_version, issue_tokens_for_user
 from .models import CustomerProfile, Address, AuditLog, RecentlyViewed, ROLE_CHOICES
 from .serializers import UserSerializer, RegisterSerializer, AddressSerializer, AuditLogSerializer
 from .permissions import IsSuperAdminUser, IsAdminOrViewer
@@ -70,6 +72,12 @@ def _issue_onboarding_token(user_id):
 
 
 class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
+    @classmethod
+    def get_token(cls, user):
+        token = super().get_token(user)
+        token['pwd_ver'] = get_password_version(user)
+        return token
+
     def validate(self, attrs):
         data = super().validate(attrs)
         profile, _ = CustomerProfile.objects.get_or_create(user=self.user)
@@ -83,6 +91,31 @@ class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
 
 class CustomTokenObtainPairView(TokenObtainPairView):
     serializer_class = CustomTokenObtainPairSerializer
+    throttle_scope = 'auth'
+
+
+class CustomTokenRefreshSerializer(TokenRefreshSerializer):
+    def validate(self, attrs):
+        refresh = RefreshToken(attrs['refresh'])
+        user_id = refresh.get('user_id')
+        user = User.objects.filter(pk=user_id, is_active=True).first()
+        if not user:
+            raise InvalidToken('User account is unavailable.')
+        token_pwd_ver = refresh.get('pwd_ver')
+        current_pwd_ver = get_password_version(user)
+        if token_pwd_ver and token_pwd_ver != current_pwd_ver:
+            raise InvalidToken('Refresh token invalidated after password change. Please sign in again.')
+
+        data = super().validate(attrs)
+        refreshed = RefreshToken(data.get('refresh', attrs['refresh']))
+        access = refreshed.access_token
+        access['pwd_ver'] = current_pwd_ver
+        data['access'] = str(access)
+        return data
+
+
+class CustomTokenRefreshView(TokenRefreshView):
+    serializer_class = CustomTokenRefreshSerializer
     throttle_scope = 'auth'
 
 
@@ -103,7 +136,7 @@ class RegisterView(APIView):
         serializer = RegisterSerializer(data=request.data)
         if serializer.is_valid():
             user = serializer.save()
-            refresh = RefreshToken.for_user(user)
+            refresh, access = issue_tokens_for_user(user)
             log_action(user, 'REGISTER', 'Accounts', user.id, user.username, 'New customer registration', request)
             dispatch_notification(
                 recipient=user,
@@ -124,7 +157,7 @@ class RegisterView(APIView):
             )
             return Response({
                 'user': UserSerializer(user).data,
-                'access': str(refresh.access_token),
+                'access': str(access),
                 'refresh': str(refresh),
                 'message': 'Registration successful'
             }, status=status.HTTP_201_CREATED)
@@ -199,12 +232,12 @@ class GoogleAuthView(APIView):
                     },
                 }, status=status.HTTP_200_OK)
 
-            refresh = RefreshToken.for_user(user)
+            refresh, access = issue_tokens_for_user(user)
             log_action(user, 'GOOGLE_LOGIN', 'Accounts', user.id, user.username, 'Returning customer signed in via Google', request)
             return Response({
                 'needs_profile_completion': False,
                 'user': UserSerializer(user).data,
-                'access': str(refresh.access_token),
+                'access': str(access),
                 'refresh': str(refresh),
                 'must_change_password': bool(profile.must_change_password),
             }, status=status.HTTP_200_OK)
@@ -295,7 +328,7 @@ class GoogleCompleteProfileView(APIView):
         profile.is_profile_complete = True
         profile.save()
 
-        refresh = RefreshToken.for_user(user)
+        refresh, access = issue_tokens_for_user(user)
         log_action(user, 'GOOGLE_PROFILE_COMPLETE', 'Accounts', user.id, user.username, 'Completed Google onboarding profile & app password', request)
         dispatch_notification(
             recipient=user,
@@ -317,7 +350,7 @@ class GoogleCompleteProfileView(APIView):
 
         return Response({
             'user': UserSerializer(user).data,
-            'access': str(refresh.access_token),
+            'access': str(access),
             'refresh': str(refresh),
             'message': 'Profile completed successfully!',
         }, status=status.HTTP_200_OK)
@@ -330,9 +363,13 @@ class ChangePasswordView(APIView):
         user = request.user
         current_password = request.data.get('current_password', '')
         new_password = request.data.get('new_password', '')
+        confirm_password = request.data.get('confirm_password', '')
 
-        if not current_password or not new_password:
-            return Response({'error': 'Current password and new password are required.'}, status=status.HTTP_400_BAD_REQUEST)
+        if not current_password or not new_password or not confirm_password:
+            return Response({'error': 'Current password, new password, and confirm password are required.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        if new_password != confirm_password:
+            return Response({'error': 'New password and confirm password do not match.'}, status=status.HTTP_400_BAD_REQUEST)
 
         if not user.check_password(current_password):
             return Response({'error': 'Current password is incorrect.'}, status=status.HTTP_400_BAD_REQUEST)
@@ -353,9 +390,13 @@ class ChangePasswordView(APIView):
             profile.must_change_password = False
             profile.save(update_fields=['must_change_password'])
 
+        if hasattr(request, 'session') and request.session.session_key:
+            request.session.flush()
+
         log_action(user, 'CHANGE_PASSWORD', 'Accounts', user.id, user.username, 'Changed account password', request)
         return Response({
-            'message': 'Password changed successfully.',
+            'message': 'Password changed successfully. Please sign in again with your new password.',
+            'reauth_required': True,
             'user': UserSerializer(user).data,
         })
 
@@ -621,6 +662,9 @@ class AdminCustomerDetailView(APIView):
         except User.DoesNotExist:
             return Response({'error': 'User not found'}, status=status.HTTP_404_NOT_FOUND)
 
+        if target_user.is_superuser and target_user.pk != request.user.pk:
+            return Response({'error': 'Super Admin accounts cannot be modified by another user.'}, status=status.HTTP_403_FORBIDDEN)
+
         role = request.data.get('role')
         raw_is_active = request.data.get('is_active')
 
@@ -656,7 +700,7 @@ class AdminCustomerDetailView(APIView):
             'Accounts',
             target_user.id,
             target_user.username,
-            f"Set role to {role}, is_active to {is_active}",
+            f"Set role to {role}, is_active to {parsed_is_active}",
             request,
         )
 
